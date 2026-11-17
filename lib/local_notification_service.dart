@@ -93,7 +93,9 @@ Future<void> _handleNotificationAction(String? actionId, {String? payload}) asyn
     if (currentBedTimeStr != null) {
       final newBedTime = DateTime.parse(currentBedTimeStr).add(Duration(minutes: extraMins));
       await prefs.setString('expected_sleep_start', newBedTime.toIso8601String());
-      await LocalNotificationService.scheduleAllSleepNotifications(newBedTime, null);
+      // সকালের অ্যালার্ম যেন হারিয়ে না যায়: সেভ করা ওঠার সময় আবার বসাই
+      await LocalNotificationService.scheduleAllSleepNotifications(
+          newBedTime, LocalNotificationService.nextWakeFromPrefs(prefs.getString('morning_time'), after: newBedTime));
     }
   } else if (actionId == 'sleep_prepare_ok') {
     log('User is preparing to sleep. Bedtime alarm will ring at exact time.');
@@ -112,7 +114,8 @@ Future<void> _handleNotificationAction(String? actionId, {String? payload}) asyn
   } else if (actionId == 'alarm_off') {
     log('Turning off alarm and saving sleep history.');
     await prefs.setBool('needs_to_save_sleep_history', true);
-    await LocalNotificationService.cancelAllNotifications();
+    // শুধু ঘুমের নোটিফিকেশন বন্ধ (আগে সব মুছে যেত — টাস্ক/নামাজের রিমাইন্ডারও)
+    await LocalNotificationService.cancelSleepNotifications();
   }
 }
 
@@ -208,7 +211,8 @@ class LocalNotificationService {
     DateTime? wakeUpTime,
   ) async {
     if (kIsWeb) return;
-    await cancelAllNotifications();
+    // শুধু ঘুমের নোটিফিকেশন (id 1–5) নতুন করে; আগে cancelAll দিয়ে টাস্ক/নামাজের রিমাইন্ডারও মুছে যেত
+    await cancelSleepNotifications();
     final prefs = await SharedPreferences.getInstance();
 
     // 1. 5 mins before bedtime
@@ -772,6 +776,24 @@ class LocalNotificationService {
   static Future<void> cancelAllNotifications() async {
     if (kIsWeb) return;
     await _notificationsPlugin.cancelAll();
+  }
+
+  /// ঘুমের নোটিফিকেশন: ১ ঘুমের ৫ মিনিট আগে, ২ ঘুমের সময়, ৩ চেকআপ, ৪ সকালের অ্যালার্ম, ৫ "ঘুমিয়ে পড়ো"
+  static Future<void> cancelSleepNotifications() async {
+    if (kIsWeb) return;
+    for (final id in const [1, 2, 3, 4, 5]) {
+      await _notificationsPlugin.cancel(id: id);
+    }
+  }
+
+  /// SharedPreferences-এর 'TimeOfDay(06:30)' লেখা থেকে [after]-এর পরের প্রথম ওঠার সময়
+  static DateTime? nextWakeFromPrefs(String? saved, {DateTime? after}) {
+    final m = RegExp(r'(\d{1,2}):(\d{2})').firstMatch(saved ?? '');
+    if (m == null) return null;
+    final base = after ?? DateTime.now();
+    var t = DateTime(base.year, base.month, base.day, int.parse(m.group(1)!), int.parse(m.group(2)!));
+    if (!t.isAfter(base)) t = t.add(const Duration(days: 1));
+    return t;
   }
 
   static Future<void> cancelNotification(int id) async {

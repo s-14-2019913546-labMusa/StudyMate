@@ -22,9 +22,24 @@ import 'study_habits_service.dart';
 import 'study_log.dart';
 import 'study_log_service.dart';
 import 'task_notification_actions.dart';
+import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
+import 'package:xml/xml.dart';
+import 'ai_service.dart';
+import 'app_entry.dart';
+import 'bot_commands.dart';
+import 'chat_screen.dart';
+import 'gamification_service.dart';
+import 'islamic_service.dart';
+import 'local_notification_service.dart';
+import 'reminder_service.dart';
+import 'theme_manager.dart';
+import 'tools/study_room_screen.dart';
+import 'user_profile_cache.dart';
 
 part 'bot_routine.dart';
 part 'bot_study_log.dart';
+part 'bot_app_control.dart';
 
 class BotChatMessage {
   final String id;
@@ -435,20 +450,28 @@ class _BotChatScreenState extends State<BotChatScreen> {
       return;
     }
 
-    // 2. পড়ার লগ: "এখন ২ ঘণ্টা ইংরেজি পড়লাম - শেষ" (সময় থাকে, তাই রুটিন-যোগের আগে দেখতে হয়)
+    // 2. অ্যাপ নিয়ন্ত্রণ: রিমাইন্ডার, ঘুম, সেটিংস, নামাজ/অভিধান/খবর, সোশ্যাল, শিট-মোড, রুটিনের বাড়তি কাজ
+    //    (সময়ের কথা থাকে, তাই লগ/রুটিন-যোগের আগে দেখতে হয়)
+    final appCmd = BotCommandParser.parse(input);
+    if (appCmd != null) {
+      await _handleBotCommand(appCmd);
+      return;
+    }
+
+    // 3. পড়ার লগ: "এখন ২ ঘণ্টা ইংরেজি পড়লাম - শেষ" (সময় থাকে, তাই রুটিন-যোগের আগে দেখতে হয়)
     final studyLog = StudyLogParser.parse(input);
     if (studyLog != null) {
       await _handleStudyLog(studyLog);
       return;
     }
-    // 3. শিটের আদেশ: "শিট থেকে কালকের রুটিন বসাও", "ইংরেজি শেষ", "আজ কত পড়লাম"
+    // 4. শিটের আদেশ: "শিট থেকে কালকের রুটিন বসাও", "ইংরেজি শেষ", "আজ কত পড়লাম"
     final sheetCmd = StudyLogParser.parseSheetCommand(input);
     if (sheetCmd != null) {
       await _handleSheetCommand(sheetCmd);
       return;
     }
 
-    // 4. রুটিন: "এখন কী পড়ব", "কাল ৭টায় গণিত ২ ঘণ্টা", "ইংরেজিটা ৯টায় সরাও" ...
+    // 5. রুটিন: "এখন কী পড়ব", "কাল ৭টায় গণিত ২ ঘণ্টা", "ইংরেজিটা ৯টায় সরাও" ...
     final routineIntent = RoutineIntentParser.parse(input);
     if (routineIntent != null) {
       await _handleRoutineIntent(routineIntent);
@@ -1595,7 +1618,15 @@ class _BotChatScreenState extends State<BotChatScreen> {
     _scrollToBottom();
   }
 
-  void _sendHelpMenu() {
+  Future<void> _sendHelpMenu() async {
+    // শিট যোগ করা না থাকলে (বা বন্ধ থাকলে) শিটের আদেশ দেখাই না
+    final sheets = await StudyLogService.sheetsActive();
+    final sheetBlock = sheets
+        ? '📊 **Google Sheet:**\n'
+            '• *শিট থেকে কালকের রুটিন বসাও* (আজ/কাল/পরশু/সপ্তাহ) · *শিটে গণিত অর্ধেক লিখো* · *BCS শিট খোলো*\n'
+            '• *লগ শিট বদলাও* · *শিট বন্ধ করো / চালু করো / শুধু লগ*\n\n'
+        : '';
+    if (!mounted) return;
     setState(() {
       _messages.add(
         BotChatMessage(
@@ -1609,13 +1640,18 @@ class _BotChatScreenState extends State<BotChatScreen> {
               '• *ফিজিক্স কালকে দাও* — অন্য দিনে নেওয়া\n'
               '• *রসায়ন বাদ দাও* — মুছে ফেলা (ফেরত আনা যায়)\n'
               '• *কালকের প্ল্যান* — বাকি টাস্ক কালকে, সাপ্তাহিক রুটিন বসানো (`/plan`)\n\n'
-              '📝 **পড়ার লগ ও Google Sheet:**\n'
-              '• *এখন ২ ঘণ্টা ইংরেজি পড়লাম - শেষ* — লগ: রুটিনে ✓, শিটের "পড়ার লগ" পাতায় সারি\n'
-              '• *গণিত দেড় ঘণ্টা পড়েছি, টপিক: সূচক, অর্ধেক* — টপিক ও অবস্থাসহ\n'
-              '• *চর্যাপদ ১ ঘণ্টা পড়লাম শেষ* — সিলেবাস শিটে টপিকের স্ট্যাটাস/সময়ও বদলায়\n'
-              '• *ইংরেজি শেষ* / *শিটে গণিত অর্ধেক লিখো* — রুটিন ও শিটে অবস্থা\n'
-              '• *শিট থেকে কালকের রুটিন বসাও* (আজ/কাল/পরশু/সপ্তাহ)\n'
-              '• *আজ কত পড়লাম* — আজকের লগ · *লগ শিট বদলাও* — কোন শিটে লগ যাবে\n\n'
+              '• *গণিত শুরু করছি* · *ইংরেজি শেষ* · *গণিতের টপিক: সূচক* · *গণিতের অ্যালার্ম বন্ধ*\n'
+              '• *প্রতি শনিবার সকাল ৮টায় গণিত ২ ঘণ্টা* — সাপ্তাহিক রুটিন (বাদ: *শনিবারের সাপ্তাহিক গণিত বাদ দাও*)\n'
+              '• *গত সপ্তাহে কী বাকি ছিল*\n\n'
+              '📝 **পড়ার লগ:**\n'
+              '• *এখন ২ ঘণ্টা ইংরেজি পড়লাম - শেষ* · *গণিত দেড় ঘণ্টা পড়েছি, টপিক: সূচক, অর্ধেক*\n'
+              '• *আজ কত পড়লাম*\n\n'
+              '$sheetBlock'
+              '⏰ **রিমাইন্ডার:** *৩০ মিনিট পরে মনে করিয়ে দিও পানি খেতে* · *রাত ১০টায় মনে করাবে ব্যাগ গোছাতে* · *রিমাইন্ডার দেখাও*\n\n'
+              '😴 **ঘুম:** *রাত ১১টায় ঘুমাব, সকাল ৬টায় উঠব* · *অ্যালার্ম ৫:৩০* · *কাল অ্যালার্ম বন্ধ* · *ঘুমাতে যাচ্ছি* · *ঘুম থেকে উঠলাম* · *গত সপ্তাহে কত ঘুমিয়েছি*\n\n'
+              '⚙️ **সেটিংস:** *ভাষা ইংরেজি করো* · *ডার্ক মোড চালু* · *লেখা বড় করো* · *রাতের সারাংশ ১০টায়* · *শুরুর ফোকাস স্ক্রিন বন্ধ* · *শব্দ বন্ধ* · *ভাইব্রেশন চালু*\n\n'
+              '🕌 **নামাজ, অভিধান, খবর:** *পরের নামাজ কখন* · *আসরের ১০ মিনিট আগে মনে করিয়ে দিও* · *diligent মানে কী* · *আজকের খবর*\n\n'
+              '👥 **বন্ধু:** *রাকিবকে লিখো: কাল পড়বি?* (পাঠানোর আগে জিজ্ঞেস করবে) · *আমি কত নম্বরে* · *নতুন মেসেজ আছে?* · *ফ্রেন্ড রিকোয়েস্ট আছে?* · *ফোরামে প্রশ্ন করো: …* · *স্টাডি রুম খোলো*\n\n'
               '📚 **অন্যান্য:**\n'
               '📅 `/routine` — আজকের রুটিন ও লাইভ টাস্ক বিশ্লেষণ\n'
               '🔄 `/revision` — ১-৪-৭ স্পেসড রিপিটেশন রিভিশন শিডিউল\n'

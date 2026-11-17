@@ -46,7 +46,11 @@ class StudyLogSaveResult {
 
   /// একাধিক টপিক মিললে কোনটা — বট জিজ্ঞেস করবে
   final List<SheetRowMatch> sheetChoices;
+
+  /// মেলা সারির টেবিলে "অবস্থা" কলাম নেই — বট জিজ্ঞেস করবে যোগ করবে কি না
+  final SheetRowMatch? needsStatusColumn;
   const StudyLogSaveResult({
+    this.needsStatusColumn,
     this.sheetEdit,
     this.sheetChoices = const [],
     required this.task,
@@ -67,6 +71,21 @@ class StudyLogService {
   static const tabTitle = 'পড়ার লগ';
   static const header = ['তারিখ', 'লেখার সময়', 'শুরু', 'শেষ', 'বিষয়', 'টপিক', 'সময় (মিনিট)', 'অবস্থা', 'মন্তব্য'];
   static const none = 'none';
+
+  /// বট শিট নিয়ে কতটুকু করবে: 'off' = কিছুই না, 'log' = শুধু "পড়ার লগ" পাতা, 'full' = লগ + রুটিন/সিলেবাস সারি
+  static const _modeKey = 'bot_sheet_mode';
+  static Future<String> sheetMode() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_modeKey) ?? 'full';
+  }
+
+  static Future<void> setSheetMode(String mode) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_modeKey, mode);
+  }
+
+  /// শিট নিয়ে বট আদৌ কথা বলবে কি না (শিট যোগ আছে আর মোড বন্ধ না)
+  static Future<bool> sheetsActive() async => (await sheetMode()) != 'off' && (await linkedSheets()).isNotEmpty;
 
   static Future<String> logSheetUrl() async {
     final prefs = await SharedPreferences.getInstance();
@@ -126,8 +145,11 @@ class StudyLogService {
       debugPrint('study_log write failed: $err');
     }
 
-    // ৩) Google Sheet
-    final (sheet, row) = await writeToSheet(e);
+    // ৩) Google Sheet — শুধু শিট যোগ করা থাকলে আর শিট-মোড বন্ধ না থাকলে (না হলে চুপচাপ শুধু অ্যাপে)
+    final mode = await sheetMode();
+    final hasSheets = (await linkedSheets()).isNotEmpty;
+    final useSheets = hasSheets && mode != 'off';
+    final (sheet, row) = useSheets ? await writeToSheet(e) : (SheetWrite.sheetOff, null);
     if (row != null && docId != null) {
       try {
         await FirebaseFirestore.instance
@@ -142,7 +164,8 @@ class StudyLogService {
     // ৪) রুটিন/সিলেবাস শিটে ওই বিষয়ের সারি থাকলে সেখানেও লেখা
     SheetEditResult? edit;
     var choices = <SheetRowMatch>[];
-    if (sheet != SheetWrite.notConnected) {
+    SheetRowMatch? needsColumn;
+    if (useSheets && mode == 'full' && sheet != SheetWrite.notConnected) {
       try {
         final found = await SheetRoutineBridge.findRows(day, subject: e.subject, topic: e.topic);
         if (found.length == 1) {
@@ -150,6 +173,8 @@ class StudyLogService {
         } else if (found.length > 1) {
           choices = found;
         }
+      } on NeedStatusColumn catch (n) {
+        needsColumn = n.match;
       } catch (err) {
         debugPrint('Sheet row update skipped: $err');
       }
@@ -162,6 +187,7 @@ class StudyLogService {
     } catch (_) {}
 
     return StudyLogSaveResult(
+      needsStatusColumn: needsColumn,
       sheetEdit: edit,
       sheetChoices: choices,
       task: task,
@@ -478,7 +504,8 @@ class SheetRoutineBridge {
 
   /// [m] সারিতে অবস্থা লেখে; [minutes] > 0 হলে "পড়ার সময়" কলামে যোগ করে,
   /// শেষ হলে "সম্পন্ন করার তারিখ" আর "প্রস্তুতি %" = 100%। আগের লেখা ফেরত দেয় (Undo)।
-  static Future<SheetEditResult> applyToRow(SheetRowMatch m, {required String status, int minutes = 0, DateTime? when}) async {
+  static Future<SheetEditResult> applyToRow(SheetRowMatch m,
+      {required String status, int minutes = 0, DateTime? when, bool allowAddColumn = false}) async {
     final id = sheetIdFromUrl(m.url)!;
     final rows = await SheetsEditService.values(id, m.tab);
     _Cols? cols;
@@ -500,6 +527,8 @@ class SheetRoutineBridge {
     // অবস্থা কলাম না থাকলে হেডারে যোগ
     var statusCol = cols.status;
     if (statusCol < 0) {
+      // আন্দাজে শিটের গঠন বদলাব না: আগে জিজ্ঞেস
+      if (!allowAddColumn) throw NeedStatusColumn(m);
       statusCol = header.length;
       await SheetsEditService.updateCells(id, m.tab, headerRow + 1, {statusCol: 'অবস্থা'});
     }
@@ -548,4 +577,10 @@ class SheetRoutineBridge {
 
 class NoSheetLinked implements Exception {
   const NoSheetLinked();
+}
+
+/// মেলা সারির টেবিলে "অবস্থা" কলাম নেই
+class NeedStatusColumn implements Exception {
+  final SheetRowMatch match;
+  const NeedStatusColumn(this.match);
 }

@@ -211,6 +211,6 @@ class SleepTimerService {
   Future<void> _clearSleepState(SharedPreferences prefs) async {
     await prefs.remove('expected_sleep_start');
     await prefs.setBool('needs_to_save_sleep_history', false);
-    await LocalNotificationService.cancelAllNotifications();
+    await LocalNotificationService.cancelSleepNotifications();
   }
 }

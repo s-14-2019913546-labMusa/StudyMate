@@ -220,6 +220,21 @@ class RoutineAssistant {
     return n;
   }
 
+  /// একটা টাস্ক বদলে রাখা (অ্যালার্ম চালু/বন্ধ, টপিক, নোট) আর নোটিফিকেশন নতুন করে
+  static Future<void> replaceTask(DateTime day, Task t) async {
+    final tasks = await loadDay(day);
+    final i = tasks.indexWhere((x) => x.id == t.id);
+    if (i < 0) return;
+    tasks[i] = t;
+    await _saveDay(day, tasks);
+    await _reschedule(t);
+    if (!t.alarmEnabled) {
+      try {
+        await LocalNotificationService.cancelTaskNotifications(t.id);
+      } catch (_) {}
+    }
+  }
+
   /// বটে লেখা পড়ার লগ রুটিনে বসানো: আজকের মিলে যাওয়া টাস্কে সময় যোগ (শেষ হলে ✓),
   /// না মিললে শেষ-হওয়া নতুন টাস্ক। (টাস্ক, আগের টাস্ক, আগেরটা শেষ করা হলো কি না) ফেরত দেয়।
   static Future<(Task, Task?, bool)> logStudy(DateTime day, StudyLogEntry e) async {

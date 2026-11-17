@@ -68,6 +68,7 @@ extension _StudyLogBot on _BotChatScreenState {
       // শিট নিয়ে আলাদা প্রশ্ন (যাতে উপরের "বাতিল" বাটন থাকে)
       await _askAboutSheet(r.sheet, e);
       if (r.sheetChoices.isNotEmpty) _askWhichRow(r.sheetChoices, e.status, e.minutes, e.end);
+      if (r.needsStatusColumn != null) _askAddStatusColumn(r.needsStatusColumn!, e.status, e.minutes, e.end);
     } catch (err) {
       _botSay(trx('⚠️ Could not save the log: $err', '⚠️ লগ রাখা গেল না: $err'));
     }
@@ -76,15 +77,12 @@ extension _StudyLogBot on _BotChatScreenState {
   Future<void> _askAboutSheet(SheetWrite w, StudyLogEntry e) async {
     switch (w) {
       case SheetWrite.noSheetChosen:
+        // শিট না থাকলে শিটের কথাই না; থাকলে কোনটায় লগ রাখব — একবারই জিজ্ঞেস
         final sheets = await StudyLogService.linkedSheets();
-        if (sheets.isEmpty) {
-          _botSay(
-            trx('📊 Want a log in Google Sheets too? Add your sheet in **My Study Sheets** first.',
-                '📊 Google Sheet-এও লগ রাখতে চাইলে আগে **My Study Sheets**-এ আপনার শিট যোগ করুন।'),
-            actions: [_act(trx('📂 My Study Sheets', '📂 My Study Sheets'), 'open_sheets')],
-          );
-          return;
-        }
+        if (sheets.isEmpty) return;
+        final prefs = await SharedPreferences.getInstance();
+        if (prefs.getBool('study_log_sheet_asked') ?? false) return;
+        await prefs.setBool('study_log_sheet_asked', true);
         _botSay(
           trx('📊 Which Google Sheet should I keep your study log in? I\'ll add a "${StudyLogService.tabTitle}" page there.',
               '📊 পড়ার লগ কোন Google Sheet-এ রাখব? সেখানে "${StudyLogService.tabTitle}" নামে একটা পাতা খুলে নেব।'),
@@ -110,6 +108,18 @@ extension _StudyLogBot on _BotChatScreenState {
       case SheetWrite.sheetOff:
         break;
     }
+  }
+
+  void _askAddStatusColumn(SheetRowMatch m, String status, int minutes, DateTime when) {
+    _botSay(
+      trx('🧩 In **${m.sheetName}** (${m.tab.replaceAll('_', ' ')}) I found **${m.label}**, but that table has no "Status" column. Add one?',
+          '🧩 শিট **${m.sheetName}**-এ (${m.tab.replaceAll('_', ' ')}) **${m.label}** পেয়েছি, কিন্তু টেবিলে "অবস্থা" কলাম নেই। যোগ করব?'),
+      actions: [
+        _act(trx('➕ Add "Status" column', '➕ "অবস্থা" কলাম যোগ করো'), 'sheet_add_status_col',
+            {'match': m.toJson(), 'status': status, 'minutes': minutes, 'when': when.millisecondsSinceEpoch}),
+        _act(trx('No, leave the sheet', 'না, শিট যেমন আছে'), 'noop'),
+      ],
+    );
   }
 
   void _askWhichRow(List<SheetRowMatch> choices, String status, int minutes, DateTime when) {
@@ -191,28 +201,37 @@ extension _StudyLogBot on _BotChatScreenState {
       actions.add(_act(trx('↩ Undo in app', '↩ অ্যাপে আগের মতো'), 'undo', _taskData(today, t)));
     }
 
-    // শিট
+    // শিট — শুধু শিট যোগ করা থাকলে আর শিট-মোড "পুরো" হলে; না হলে শিটের কথা বলিই না
+    final useSheets = await StudyLogService.sheetsActive() && await StudyLogService.sheetMode() == 'full';
     List<SheetRowMatch> found = [];
-    try {
-      found = await SheetRoutineBridge.findRows(today, subject: subject);
-    } on NoSheetLinked {
-      if (b.isEmpty) rethrow;
-    } on SheetsEditException catch (err) {
-      if (b.isEmpty || err.kind != SheetsEditError.notConnected) rethrow;
-      b.write(trx('\n\n🔗 Connect Google to update your sheet too.', '\n\n🔗 শিটেও লিখতে Google সংযোগ করুন।'));
-      actions.add(_act(trx('🔗 Connect Google', '🔗 Google সংযোগ'), 'sheets_connect'));
+    if (useSheets) {
+      try {
+        found = await SheetRoutineBridge.findRows(today, subject: subject);
+      } on SheetsEditException catch (err) {
+        if (err.kind != SheetsEditError.notConnected) rethrow;
+        b.write(trx('\n\n🔗 Connect Google to update your sheet too.', '\n\n🔗 শিটেও লিখতে Google সংযোগ করুন।'));
+        actions.add(_act(trx('🔗 Connect Google', '🔗 Google সংযোগ'), 'sheets_connect'));
+      }
     }
     if (found.length == 1) {
-      final r = await SheetRoutineBridge.applyToRow(found.first, status: status);
-      if (b.isNotEmpty) b.write('\n');
-      b.write(_editLine(r));
-      actions.add(_act(trx('↩ Undo in sheet', '↩ শিটে আগের মতো'), 'sheet_undo_edit', {'edit': r.toJson()}));
+      try {
+        final r = await SheetRoutineBridge.applyToRow(found.first, status: status);
+        if (b.isNotEmpty) b.write('\n');
+        b.write(_editLine(r));
+        actions.add(_act(trx('↩ Undo in sheet', '↩ শিটে আগের মতো'), 'sheet_undo_edit', {'edit': r.toJson()}));
+      } on NeedStatusColumn catch (n) {
+        if (b.isNotEmpty) _botSay(b.toString(), actions: actions);
+        _askAddStatusColumn(n.match, status, 0, DateTime.now());
+        return;
+      }
     } else if (found.length > 1) {
       if (b.isNotEmpty) _botSay(b.toString(), actions: actions);
       _askWhichRow(found, status, 0, DateTime.now());
       return;
     } else if (b.isEmpty) {
-      b.write(trx('🔍 I couldn\'t find "$subject" in today\'s routine or in your sheets.', '🔍 আজকের রুটিনে বা শিটে "$subject" পাইনি।'));
+      b.write(useSheets
+          ? trx('🔍 I couldn\'t find "$subject" in today\'s routine or in your sheets.', '🔍 আজকের রুটিনে বা শিটে "$subject" পাইনি।')
+          : trx('🔍 I couldn\'t find an unfinished "$subject" in today\'s routine.', '🔍 আজকের রুটিনে শেষ-না-হওয়া "$subject" পাইনি।'));
     }
     _botSay(b.toString(), actions: actions);
   }
@@ -316,10 +335,21 @@ extension _StudyLogBot on _BotChatScreenState {
       case 'log_retry_sheet':
         await _writeLaterToSheet(entry()!, await StudyLogService.sheetNameFor(await StudyLogService.logSheetUrl()) ?? '');
       case 'sheet_pick_row':
+      case 'sheet_add_status_col':
         final m = SheetRowMatch.fromJson(Map<String, dynamic>.from(data['match'] as Map));
-        final r = await SheetRoutineBridge.applyToRow(m,
-            status: data['status'] as String, minutes: (data['minutes'] as int?) ?? 0, when: DateTime.fromMillisecondsSinceEpoch(data['when'] as int));
-        _botSay(_editLine(r), actions: [_act(trx('↩ Undo', '↩ আগের মতো'), 'sheet_undo_edit', {'edit': r.toJson()})]);
+        final when = DateTime.fromMillisecondsSinceEpoch(data['when'] as int);
+        try {
+          final r = await SheetRoutineBridge.applyToRow(m,
+              status: data['status'] as String,
+              minutes: (data['minutes'] as int?) ?? 0,
+              when: when,
+              allowAddColumn: type == 'sheet_add_status_col');
+          _botSay(_editLine(r), actions: [_act(trx('↩ Undo', '↩ আগের মতো'), 'sheet_undo_edit', {'edit': r.toJson()})]);
+        } on NeedStatusColumn catch (n) {
+          _askAddStatusColumn(n.match, data['status'] as String, (data['minutes'] as int?) ?? 0, when);
+        }
+      case 'noop':
+        _botSay(trx('👍 Okay, I left the sheet as it is.', '👍 ঠিক আছে, শিট যেমন ছিল তেমনই থাকল।'));
       case 'sheet_undo_edit':
         await SheetRoutineBridge.revert(Map<String, dynamic>.from(data['edit'] as Map));
         _botSay(trx('↩ Restored the sheet as it was.', '↩ শিটে আগের লেখা ফেরত দিলাম।'));
@@ -330,6 +360,8 @@ extension _StudyLogBot on _BotChatScreenState {
       case 'open_sheets':
         if (!mounted) return;
         Navigator.push(context, MaterialPageRoute(builder: (_) => const MultiSheetManagerScreen()));
+      default:
+        await _runAppControlAction(type, data);
     }
   }
 
@@ -352,6 +384,10 @@ extension _StudyLogBot on _BotChatScreenState {
         _askWhichRow(found, e.status, e.minutes, e.end);
         return;
       }
+    } on NeedStatusColumn catch (n) {
+      _botSay(b.toString(), actions: [_act(trx('📄 Open sheet', '📄 শিট দেখুন'), 'open_sheet', {'url': row.url})]);
+      _askAddStatusColumn(n.match, e.status, e.minutes, e.end);
+      return;
     } catch (err) {
       debugPrint('Sheet row update skipped: $err');
     }

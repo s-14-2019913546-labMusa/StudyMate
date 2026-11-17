@@ -334,7 +334,7 @@ class _SleepTrackerScreenState extends State<SleepTrackerScreen> with SingleTick
 
   Future<void> _stopSleepAndSave() async {
     _alarmRingingTimer?.cancel();
-    await LocalNotificationService.cancelAllNotifications();
+    await LocalNotificationService.cancelSleepNotifications();
     await _saveSleepHistoryToFirebase();
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar( SnackBar(content: Text('Sleep session saved to history!'.tr())));
