@@ -110,6 +110,15 @@ extension _AppControlBot on _BotChatScreenState {
       ]);
       return;
     }
+    if (c.value == 'alarm') {
+      // এক বারের অ্যালার্ম / টাইমার (সকালের ওঠার সময় বদলায় না)
+      final a = await ReminderService.add(c.at!, text, title: trx('⏰ Alarm', '⏰ অ্যালার্ম'));
+      final left = a.at.difference(DateTime.now());
+      final inText = left.inMinutes < 1 ? _d(trx('${left.inSeconds} sec', '${left.inSeconds} সেকেন্ড')) : _mins(left.inMinutes + (left.inSeconds % 60 > 0 ? 1 : 0));
+      _botSay(trx('⏰ Alarm set for ${_when(a.at)} (in $inText).', '⏰ অ্যালার্ম দিলাম: ${_when(a.at)} ($inText পরে)।'),
+          actions: [_act(trx('↩ Cancel', '↩ বাতিল'), 'rem_cancel', {'id': a.id})]);
+      return;
+    }
     final r = await ReminderService.add(c.at!, text);
     _botSay(trx('⏰ Okay! I\'ll remind you ${_when(r.at)}: **$text**', '⏰ ঠিক আছে! ${_when(r.at)}-এ মনে করাব: **$text**'),
         actions: [_act(trx('↩ Cancel', '↩ বাতিল'), 'rem_cancel', {'id': r.id})]);

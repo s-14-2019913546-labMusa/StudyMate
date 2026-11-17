@@ -47,7 +47,8 @@ class QuickTaskParser {
   );
   static final RegExp _singleRe = RegExp('$_period$_time', caseSensitive: false);
   static final RegExp _durationRe = RegExp(
-    r'(\d+(?:\.\d+)?)\s*(ঘণ্টা|ঘন্টা|hours?|hrs?|h|মিনিট|minutes?|mins?|m)(?![a-zA-Z])',
+    // "২ মিনিটের জন্য", "১ ঘণ্টার জন্য", "৩০ মিনিট ধরে" — শেষের ের/ার আর জন্য/ধরে-ও খেয়ে নেয়, যাতে বিষয়ে "ের" না থাকে
+    r'(\d+(?:\.\d+)?)\s*(ঘণ্টা|ঘন্টা|hours?|hrs?|h|মিনিট|minutes?|mins?|m)(?:ের|ার|র)?(?![a-zA-Z])(?:\s*(?:জন্য|ধরে|for))?',
     caseSensitive: false,
   );
 
@@ -227,6 +228,29 @@ class QuickTaskParser {
           }
           start = at(h24, m);
           rest = rest.replaceRange(s.start, s.end, ' ');
+        }
+      }
+      // সংখ্যা ছাড়া শুধু "সকালে/রাতে" বললে: সেই বেলার একটা স্বাভাবিক সময়
+      if (start == null) {
+        final pm = RegExp('(?<!$_bnLetter)(ভোরে|ভোর|সকালে|সকাল|দুপুরে|দুপুর|বিকালে|বিকেলে|বিকাল|বিকেল|সন্ধ্যায়|সন্ধ্যা|রাতে|রাত)(?!$_bnLetter)|\\b(morning|noon|afternoon|evening|night|tonight)\\b', caseSensitive: false)
+            .firstMatch(rest);
+        if (pm != null) {
+          final w = pm.group(0)!.toLowerCase();
+          final h = w.startsWith('ভোর')
+              ? 6
+              : (w.startsWith('সকাল') || w == 'morning')
+                  ? 8
+                  : (w.startsWith('দুপুর') || w == 'noon')
+                      ? 13
+                      : (w.startsWith('বিকা') || w.startsWith('বিকে') || w == 'afternoon')
+                          ? 16
+                          : (w.startsWith('সন্ধ্যা') || w == 'evening')
+                              ? 19
+                              : 21;
+          if (!isToday || at(h, 0).isAfter(n)) {
+            start = at(h, 0);
+            rest = rest.replaceRange(pm.start, pm.end, ' ');
+          }
         }
       }
       clockFound = start != null;

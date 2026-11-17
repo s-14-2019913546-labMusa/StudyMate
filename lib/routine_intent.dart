@@ -108,12 +108,21 @@ class RoutineIntentParser {
     }
 
     final explicitAdd = _addWord.hasMatch(text);
-    if (explicitAdd || hasClock || _minutes.hasMatch(text)) {
+    // "কালকে সকালে ইংরেজি পড়ব" — সময়ের সংখ্যা নেই, কিন্তু দিন/বেলা আর "পড়ব" আছে
+    final plain = text.replaceAll('ড়', 'ড়');
+    final futurePlan = RegExp(r'(পড়ব|পড়বো|করব|করবো|porbo|korbo)').hasMatch(plain) &&
+        (_tomorrowWord.hasMatch(text) || _dayAfterWord.hasMatch(text) ||
+            RegExp(r'(আজ|ভোর|সকাল|দুপুর|বিকাল|বিকেল|সন্ধ্যা|রাত|today|morning|evening|night)').hasMatch(text));
+    if (explicitAdd || hasClock || _minutes.hasMatch(text) || futurePlan) {
       final cleaned = input.replaceFirst(RegExp(r'^\s*(যোগ\s*কর(ো|ুন)?|add|নতুন টাস্ক|new task)\s*:?', caseSensitive: false), '').trim();
       final p = QuickTaskParser.parse(cleaned);
       final subject = p.subject.trim();
+      // টাস্কের নাম হিসেবে চলে না: শুরুতে ঝুলে থাকা কার/চিহ্ন ("ের জন্য…"), বা অন্য আদেশের শব্দ
+      final broken = RegExp(r'^[ঁ-ঃ়-ৗ]').hasMatch(subject) ||
+          RegExp(r'(অ্যালার্ম|এলার্ম|alarm|মনে করি|রিমাইন্ড|remind|টাইমার|timer)', caseSensitive: false).hasMatch(subject);
       // শুধু সংখ্যা/সময় দিয়ে প্রশ্ন (যেমন "৫০*৪") হলে টাস্ক নয়
-      if (subject.isNotEmpty && RegExp(r'[A-Za-zঀ-৿]').hasMatch(subject) && (explicitAdd || p.timeFound || _minutes.hasMatch(text))) {
+      if (!broken && subject.isNotEmpty && RegExp(r'[A-Za-zঀ-৿]').hasMatch(subject) &&
+          (explicitAdd || p.timeFound || _minutes.hasMatch(text) || futurePlan)) {
         return RoutineIntent(RoutineIntentType.add, query: subject, raw: cleaned);
       }
     }

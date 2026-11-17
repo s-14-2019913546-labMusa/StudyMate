@@ -153,6 +153,38 @@ void main() {
     });
   });
 
+  group('one-time alarms and timers (owner\'s real messages)', () {
+    test('2 মিনিটের জন্য এলার্ম সেট করো এখন', () {
+      final c = p('2 মিনিটের জন্য এলার্ম সেট করো এখন')!;
+      expect(c.type, BotCmd.reminderAdd);
+      expect(c.value, 'alarm');
+      expect(c.at, DateTime(2026, 11, 18, 20, 2));
+    });
+    test('timer', () {
+      final c = p('১০ মিনিটের টাইমার দাও')!;
+      expect(c.value, 'alarm');
+      expect(c.at, DateTime(2026, 11, 18, 20, 10));
+    });
+    test('night alarm does not touch the morning wake time', () {
+      final c = p('রাত ১টায় অ্যালার্ম দাও')!;
+      expect(c.type, BotCmd.reminderAdd);
+      expect(c.at, DateTime(2026, 11, 19, 1, 0));
+    });
+    test('morning alarm sets the wake time', () {
+      expect(p('সকাল ৬টার অ্যালার্ম দাও')!.type, BotCmd.alarmSet);
+      expect(p('অ্যালার্ম ৫:৩০ করো')!.type, BotCmd.alarmSet);
+    });
+  });
+
+  group('Banglish and phonetic keyboard', () {
+    test('banglish to bangla', () {
+      expect(BotCommandParser.banglish('kal k sokal 7tay englush porbo'), 'কাল সকাল 7টায় englush পড়ব');
+      expect(BotCommandParser.banglish('remind me in 20 min to call mom'), 'remind me in 20 min to call mom');
+      expect(BotCommandParser.banglish('ekhon ki porbo'), 'এখন কী পড়ব');
+    });
+    test('phonetic "text bigger"', () => expect(p('টেক্সট বিজ্ঞের')!.value, 'bigger'));
+  });
+
   group('leaves other bot commands alone', () {
     for (final s in [
       'কাল ৭টায় গণিত ২ ঘণ্টা',

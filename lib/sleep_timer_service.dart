@@ -83,6 +83,17 @@ class SleepTimerService {
         }
       }
     }
+
+    // স্নুজ করা অ্যালার্ম (৫ মিনিট পরে আবার)
+    final snoozeStr = prefs.getString('alarm_snooze_until');
+    final snooze = snoozeStr == null ? null : DateTime.tryParse(snoozeStr);
+    if (snooze != null && !now.isBefore(snooze)) {
+      await prefs.remove('alarm_snooze_until');
+      if (now.difference(snooze).inMinutes < 2 && !_alarmTriggered) {
+        _alarmTriggered = true;
+        _triggerGlobalAlarm();
+      }
+    }
   }
 
   void _showGlobalBedTimePopup() {
@@ -137,7 +148,9 @@ class SleepTimerService {
               
               final snoozeTime = DateTime.now().add(const Duration(minutes: 5));
               final prefs = await SharedPreferences.getInstance();
-              await prefs.setString('morning_time', TimeOfDay.fromDateTime(snoozeTime).toString());
+              // আগে এখানে 'morning_time' বদলে যেত — পরের দিনের অ্যালার্মও স্নুজের সময়ে বাজত।
+              // এখন স্নুজ আলাদা রাখা হয়, ওঠার সময় যেমন ছিল তেমন থাকে।
+              await prefs.setString('alarm_snooze_until', snoozeTime.toIso8601String());
               await LocalNotificationService.scheduleMorningAlarm(snoozeTime);
               _alarmTriggered = false;
             },

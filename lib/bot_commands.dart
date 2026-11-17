@@ -52,6 +52,50 @@ class BotCommandParser {
   }
 
   static String prep(String s) => digits(n(s)).toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  /// Banglish (ইংরেজি অক্ষরে বাংলা) → বাংলা শব্দ, যাতে বট বোঝে:
+  /// "kal k sokal 7tay english porbo" → "কাল সকাল 7টায় english পড়ব"।
+  /// লেখায় বাংলা অক্ষর থাকলে বা সাধারণ ইংরেজি হলে যেমন আছে তেমন রাখে।
+  static String banglish(String input) {
+    if (RegExp('[ঀ-৿]').hasMatch(input)) return input;
+    final markers = RegExp(r'\b(porbo|porbi|porlam|porechi|korbo|korlam|kal|kalke|sokal|sokale|bikal|bikale|rat|rate|raat|ghonta|ghanta|\d+\s*(tay|tai|ta|tar)|dao|koro|ekhon|ajke|aj|mone|ghumabo|uthbo|sesh|shesh|baad|bad|sorao|pichao)\b',
+        caseSensitive: false);
+    if (!markers.hasMatch(input)) return input;
+    var s = ' ${input.toLowerCase()} ';
+    const map = {
+      r'\b(ki|kii)\s+(porbo|pori)\b': 'কী পড়ব', // "porbo"-র আগে
+      r'\b(kalke|kal|agamikal)\b': 'কাল',
+      r'\b(porshu|porshudin)\b': 'পরশু',
+      r'\b(ajke|aj)\b': 'আজ',
+      r'\b(ekhon|akhon)\b': 'এখন',
+      r'\b(vor|bhor)\b': 'ভোর',
+      r'\b(sokale|sokal|shokal)\b': 'সকাল',
+      r'\b(dupure|dupur)\b': 'দুপুর',
+      r'\b(bikale|bikal|bikel|bikele)\b': 'বিকাল',
+      r'\b(sondhay|sondha|sondhya|shondha)\b': 'সন্ধ্যা',
+      r'\b(rate|raat|rat|rattre)\b': 'রাত',
+      r'\b(ghontar|ghonta|ghanta)\b': 'ঘণ্টা',
+      r'\b(minuter|minit)\b': 'মিনিট',
+      r'\b(porbo|porbi|porte|pori)\b': 'পড়ব',
+      r'\b(porlam|porechi|porsi|porchi)\b': 'পড়লাম',
+      r'\b(korbo)\b': 'করব',
+      r'\b(sesh|shesh)\b': 'শেষ',
+      r'\b(baad|bad)\s+(dao|daw|de)\b': 'বাদ দাও',
+      r'\b(sorao|soraw)\b': 'সরাও',
+      r'\b(pichao|pechao)\b': 'পিছাও',
+      r'\bmone\s+(koriye|koraye|kore)\s+(dio|diyo|diba|dibe|dao)\b': 'মনে করিয়ে দিও',
+      r'\bmone\s+(koraba|korabe)\b': 'মনে করাবে',
+      r'\b(ghumabo|ghumaw|ghumabo)\b': 'ঘুমাব',
+      r'\b(uthbo|utbo)\b': 'উঠব',
+      r'\b(alarm|alarom|elarm)\b': 'অ্যালার্ম',
+      r'\s(k|ke)\s': ' ',
+    };
+    for (final e in map.entries) {
+      s = s.replaceAll(RegExp(e.key, caseSensitive: false), ' ${e.value} ');
+    }
+    s = s.replaceAllMapped(RegExp(r'(\d{1,2})(?::(\d{2}))?\s*(tay|tai|tar|ta)\b'), (m) => ' ${m.group(1)}${m.group(2) != null ? ':${m.group(2)}' : ''}টায় ');
+    return s.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
   static RegExp re(String p) => RegExp(n(p), caseSensitive: false);
   static const _b = '[ঀ-৿a-z]';
   static RegExp word(String alts) => re('(?<!$_b)(?:$alts)(?!$_b)');
@@ -211,8 +255,37 @@ class BotCommandParser {
     final hasAlarm = _alarmWord.hasMatch(t);
     final hasSleep = _sleepWord.hasMatch(t);
     final hasWake = _wakeWord.hasMatch(t);
+    final hasTimer = re(r'(টাইমার|timer)').hasMatch(t);
+
+    // "২ মিনিটের জন্য এলার্ম সেট করো", "১০ মিনিট পরে অ্যালার্ম", "৩০ মিনিটের টাইমার" = এক বারের অ্যালার্ম
+    if (hasAlarm || hasTimer) {
+      final rel = re(r'(\d+(?:\.\d+)?)\s*(মিনিট|মিঃ|min|mins|minutes?|ঘণ্টা|ঘন্টা|hours?|hrs?|h|সেকেন্ড|sec|secs|seconds?)(?![a-z])').firstMatch(t);
+      if (rel != null) {
+        final v = double.parse(rel.group(1)!);
+        final u = rel.group(2)!;
+        final secs = RegExp(n(r'^(ঘ|h)')).hasMatch(u)
+            ? v * 3600
+            : RegExp(n(r'^(সে|sec)')).hasMatch(u)
+                ? v
+                : v * 60;
+        return BotCommand(BotCmd.reminderAdd,
+            at: now.add(Duration(seconds: secs.round().clamp(5, 24 * 3600))), text: hasTimer ? 'টাইমার শেষ' : 'অ্যালার্ম', value: 'alarm', raw: raw);
+      }
+    }
 
     if (hasAlarm) {
+      // সকাল/ওঠার কথা না থাকলে ঘড়ির সময়ের অ্যালার্ম = এক বারের, সকালের ওঠার সময় বদলায় না
+      final c0 = clock(t);
+      final hasPeriodWord = re(_period).hasMatch(t) || re(r'(am|pm)').hasMatch(t);
+      // "অ্যালার্ম ৫:৩০" — রাত/বিকাল বলা না থাকলে ভোর ৩টা–১০টার সময় = সকালের ওঠার অ্যালার্ম
+      final earlyNoPeriod = c0 != null && !hasPeriodWord && c0.$1 >= 3 && c0.$1 <= 10;
+      final morning = earlyNoPeriod || re(r'(সকাল|ভোর|ঘুম থেকে|ওঠা|উঠব|উঠতে|ওঠার|জাগ|wake|morning)').hasMatch(t);
+      if (c0 != null && !morning && !_offWord.hasMatch(t)) {
+        var (h, m) = c0;
+        if (!hasPeriodWord && h < 12 && !DateTime(now.year, now.month, now.day, h, m).isAfter(now)) h += 12;
+        final off = _dayAfter.hasMatch(t) ? 2 : (_tomorrow.hasMatch(t) ? 1 : 0);
+        return BotCommand(BotCmd.reminderAdd, at: nextAt(now, h % 24, m, dayOffset: off), text: 'অ্যালার্ম', value: 'alarm', raw: raw);
+      }
       // "গণিতের অ্যালার্ম বন্ধ" = টাস্কের অ্যালার্ম, ঘুমের না
       final subject = _clean(t, [_alarmWord, _offWord, _onWord, _tomorrow, word(r'আজ|আজকে|today|সকালের|সকাল|morning|ঘুমের|ওঠার|টাস্কের|task|করো|দাও|কর|set|এর|সেট'), _clockRe]);
       final c = clock(t);
@@ -269,10 +342,10 @@ class BotCommandParser {
       }
     }
     // লেখার আকার
-    if (re(r'(লেখা|লেখার|ফন্ট|অক্ষর|text|font)').hasMatch(t) && re(r'(বড়|ছোট|স্বাভাবিক|আগের মতো|bigger|larger|smaller|normal|reset|size|সাইজ)').hasMatch(t)) {
+    if (re(r'(লেখা|লেখার|ফন্ট|অক্ষর|টেক্সট|text|font)').hasMatch(t) && re(r'(বড়|ছোট|স্বাভাবিক|আগের মতো|bigger|larger|smaller|normal|reset|size|সাইজ|বিগার|বিজ্ঞের|স্মলার)').hasMatch(t)) {
       final v = re(r'(স্বাভাবিক|আগের মতো|normal|reset)').hasMatch(t)
           ? 'normal'
-          : re(r'(ছোট|smaller)').hasMatch(t)
+          : re(r'(ছোট|smaller|স্মলার)').hasMatch(t)
               ? 'smaller'
               : 'bigger';
       return BotCommand(BotCmd.textSize, value: v, raw: raw);

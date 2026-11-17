@@ -441,7 +441,9 @@ class _BotChatScreenState extends State<BotChatScreen> {
     _processMessage(trimmed);
   }
 
-  Future<void> _processMessage(String input) async {
+  Future<void> _processMessage(String typed) async {
+    // ইংরেজি অক্ষরে বাংলা (Banglish) হলে বাংলা শব্দে বদলে বুঝি; মেসেজে যা লেখা তাই থাকে
+    final input = BotCommandParser.banglish(typed);
     final lower = input.toLowerCase().trim();
 
     // 1. Commands
@@ -2108,6 +2110,7 @@ class _BotChatScreenState extends State<BotChatScreen> {
                   // Message Text with Markdown support
                   MarkdownBody(
                     data: msg.text,
+                    softLineBreak: true, // একটা লাইন-ভাঙাও আলাদা লাইনে দেখায় (তালিকা জড়িয়ে যায় না)
                     styleSheet: MarkdownStyleSheet(
                       p: TextStyle(
                         color: isUser ? Colors.white : theme.colorScheme.onSurface,
