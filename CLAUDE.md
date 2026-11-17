@@ -71,6 +71,7 @@
 - `docs/firestore.rules` is the full live rule set (published by Claude in the console on 17 Nov; includes friend-request fix and forum visibility). The correct Google account is signed in at `/u/1/` in the built-in browser.
 - Composite indexes created in the console on 17 Nov: forum_posts (visibility/allowedUids/authorId + createdAt desc) and users (weeklyXpWeek asc + weeklyXp desc). Firebase project owner account is "Abu Musa" (shows at `/u/1/` in the built-in browser; sign-ins there can expire).
 - Phone test on 17 Nov: no crash, no PERMISSION_DENIED in the log.
+- Sheet viewer (`sheet_viewer_screen.dart`, opened from My Study Sheets): tabs at the bottom, "শিটের মতো" (webview_flutter, htmlview) and table view. Editing: `sheets_edit_service.dart` (Google Sheets API, scope `spreadsheets`, enabled in Cloud console 17 Nov). Writes only changed cells (keeps formulas), append row, delete row. Sensitive scope, app unverified → "Google hasn't verified this app" screen and 100-user lifetime cap (2 used on 17 Nov).
 - Install on the phone with `adb install -r` (keeps data). `flutter install` uninstalls first and wipes local settings.
 
 ## Open questions / still to do

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studymate/sheet_viewer_screen.dart';
+import 'package:studymate/sheets_edit_service.dart';
 
 void main() {
   test('quoted commas, quotes and line breaks stay in one cell', () {
@@ -29,6 +30,26 @@ void main() {
     const url = 'https://docs.google.com/spreadsheets/d/abc_123-X/edit#gid=105';
     expect(sheetIdFromUrl(url), 'abc_123-X');
     expect(gidFromUrl(url), '105');
+  });
+
+  test('real sheet row numbers survive dropped empty rows', () {
+    final c = compactRows([
+      ['তারিখ', 'বিষয়'],
+      ['', ''],
+      ['১৮/১১', 'গণিত'],
+      [],
+      ['১৯/১১'],
+    ]);
+    expect(c.rowNums, [1, 3, 5]);
+    expect(c.rows.last, ['১৯/১১', '']);
+  });
+
+  test('column letters and sheet names for A1 ranges', () {
+    expect(SheetsEditService.columnLetter(0), 'A');
+    expect(SheetsEditService.columnLetter(25), 'Z');
+    expect(SheetsEditService.columnLetter(26), 'AA');
+    expect(SheetsEditService.columnLetter(27), 'AB');
+    expect(SheetsEditService.quoteTitle("Ali's plan"), "'Ali''s plan'");
   });
 
   test('empty rows and empty right-hand columns are dropped', () {
