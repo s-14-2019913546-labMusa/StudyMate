@@ -69,6 +69,8 @@
 - Undo snackbar (`widgets/undo_snackbar.dart`): Undo + OK buttons, closes after 6 s. Flutter here sets `SnackBar.persist = action != null`, so any SnackBar with an action stays forever unless `persist: false`.
 - Forum: each question is "সবাই" or "শুধু ফ্রেন্ড" (`visibility`, `allowedUids` = author + accepted friends at post time). List merges public / allowedUids-contains-me / my own queries (orderBy createdAt, falls back to unordered if index missing).
 - `docs/firestore.rules` is the full live rule set (published by Claude in the console on 17 Nov; includes friend-request fix and forum visibility). The correct Google account is signed in at `/u/1/` in the built-in browser.
+- Composite indexes created in the console on 17 Nov: forum_posts (visibility/allowedUids/authorId + createdAt desc) and users (weeklyXpWeek asc + weeklyXp desc). Firebase project owner account is "Abu Musa" (shows at `/u/1/` in the built-in browser; sign-ins there can expire).
+- Phone test on 17 Nov: no crash, no PERMISSION_DENIED in the log.
 - Install on the phone with `adb install -r` (keeps data). `flutter install` uninstalls first and wipes local settings.
 
 ## Open questions / still to do
