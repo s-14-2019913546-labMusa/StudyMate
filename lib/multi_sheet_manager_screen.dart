@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dashboard_screen.dart';
 import 'google_sheet_routine_service.dart';
+import 'sheet_viewer_screen.dart';
 
 // ─────────────────────────────────────────────
 // Data Model
@@ -535,21 +536,32 @@ class _FolderCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                     ],
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 7, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: hasUrl
-                            ? color.withValues(alpha: 0.1)
-                            : Colors.orange.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        hasUrl ? '🔗 Sheet linked' : '⚠️ No link',
-                        style: TextStyle(
-                            fontSize: 10,
-                            color: hasUrl ? color : Colors.orange,
-                            fontWeight: FontWeight.w600),
+                    GestureDetector(
+                      // লিংক থাকলে চাপলে শিটটা অ্যাপেই খোলে
+                      onTap: hasUrl
+                          ? () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => SheetViewerScreen(url: folder.url, title: folder.name),
+                                ),
+                              )
+                          : null,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: hasUrl
+                              ? color.withValues(alpha: 0.1)
+                              : Colors.orange.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          hasUrl ? trx('📄 View sheet', '📄 শিট দেখুন') : trx('⚠️ No link', '⚠️ লিংক নেই'),
+                          style: TextStyle(
+                              fontSize: 11,
+                              color: hasUrl ? color : Colors.orange,
+                              fontWeight: FontWeight.w600),
+                        ),
                       ),
                     ),
                   ],
@@ -1225,6 +1237,19 @@ class _SheetFolderDetailScreenState
         ]),
         backgroundColor: Colors.transparent,
         elevation: 0,
+        actions: [
+          if (widget.folder.url.isNotEmpty)
+            TextButton.icon(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => SheetViewerScreen(url: widget.folder.url, title: widget.folder.name),
+                ),
+              ),
+              icon: const Icon(Icons.table_view_rounded),
+              label: Text(trx('View sheet', 'শিট দেখুন')),
+            ),
+        ],
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
