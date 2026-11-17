@@ -124,6 +124,7 @@ class _GoogleSheetSyncScreenState extends State<GoogleSheetSyncScreen> {
           SnackBar(
             backgroundColor: Colors.green.shade700,
             content: Text('Successfully imported $count study tasks!'),
+            persist: false,
             action: SnackBarAction(
               label: 'View',
               textColor: Colors.white,

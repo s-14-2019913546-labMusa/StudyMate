@@ -1014,6 +1014,7 @@ class _SheetFolderDetailScreenState
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           backgroundColor: Colors.green.shade700,
           content: Text('✓ $count tasks added to Daily Routine!'),
+          persist: false,
           action: SnackBarAction(
               label: 'View',
               textColor: Colors.white,
