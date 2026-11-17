@@ -1,5 +1,9 @@
 # Firestore rules: what to add
 
+> **Full, current rules (17 Nov 2026): `docs/firestore.rules`.** Paste that whole
+> file over the console's rules and Publish. It also fixes friend requests
+> (a user may write only `users/{other}/friends/{own uid}`).
+
 New features save data in places your current Firestore rules don't allow yet
 (the phone log shows `PERMISSION_DENIED` for `users/{uid}/mistakes`,
 `mcq_questions`, `mcq_results`).

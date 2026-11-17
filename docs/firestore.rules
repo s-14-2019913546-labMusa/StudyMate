@@ -1,0 +1,170 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ইউজার অথেনটিকেটেড (লগইন করা) কি না চেক করার হেল্পার
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // রিকোয়েস্টকারী স্বয়ং ওনার কি না চেক করার হেল্পার
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // ==========================================
+    // ১. ইউজার কালেকশন এবং সাব-কালেকশন রুলস
+    // ==========================================
+    match /users/{userId} {
+      // প্রোফাইলের মূল ডাটা (যেমন: নাম, প্রোফাইল পিক) লগইন করা সবাই দেখতে পারবে
+      allow read: if isAuthenticated();
+      allow write: if isOwner(userId);
+
+      // favorite_words (ডিকশনারি ফেভরিট - সম্পূর্ণ প্রাইভেট)
+      match /favorite_words/{document=**} {
+        allow read, write: if isOwner(userId);
+      }
+
+      // moods (মুড ট্র্যাকার - সম্পূর্ণ প্রাইভেট)
+      match /moods/{document=**} {
+        allow read, write: if isOwner(userId);
+      }
+
+      // custom_news_feeds (ডেইলি নিউজ বুকমার্কস - সম্পূর্ণ প্রাইভেট)
+      match /custom_news_feeds/{document=**} {
+        allow read, write: if isOwner(userId);
+      }
+
+      // dailyRoutines (সোশ্যাল হাবের ফ্রেন্ড রুটিন দেখার জন্য রিড পারমিশন ওপেন)
+      match /dailyRoutines/{document=**} {
+        allow read: if isAuthenticated();
+        allow write: if isOwner(userId);
+      }
+
+      // weeklyRoutines (উইকলি রুটিনের tasks সাব-কালেকশন সহ সব)
+      match /weeklyRoutines/{document=**} {
+        allow read: if isAuthenticated();
+        allow write: if isOwner(userId);
+      }
+
+      // friends সাব-কালেকশন
+      // ওনার নিজের তালিকা বদলাতে পারবে। আর অন্য কেউ শুধু নিজের নামের doc-টা
+      // (users/{userId}/friends/{তার uid}) লিখতে/মুছতে পারবে — ফ্রেন্ড রিকোয়েস্ট
+      // পাঠানো, accept, reject ও unfriend এর জন্য এটা দরকার।
+      match /friends/{friendId} {
+        allow read: if isAuthenticated();
+        allow write: if isOwner(userId) || isOwner(friendId);
+      }
+
+      // studyFolders সাব-কালেকশন
+      match /studyFolders/{document=**} {
+        allow read: if isAuthenticated();
+        allow write: if isOwner(userId);
+      }
+
+      // notes সাব-কালেকশন (ভবিষ্যতে শেয়ারিং সুবিধার জন্য রিড ওপেন)
+      match /notes/{document=**} {
+        allow read: if isAuthenticated();
+        allow write: if isOwner(userId);
+      }
+
+      // flashcard_decks সাব-কালেকশন (ডেক শেয়ারিং সুবিধার জন্য রিড ওপেন)
+      match /flashcard_decks/{document=**} {
+        allow read: if isAuthenticated();
+        allow write: if isOwner(userId);
+      }
+
+      // countdownFolders সাব-কালেকশন
+      match /countdownFolders/{document=**} {
+        allow read: if isAuthenticated();
+        allow write: if isOwner(userId);
+      }
+
+      // dailyDiary (সম্পূর্ণ প্রাইভেট)
+      match /dailyDiary/{document=**} {
+        allow read, write: if isOwner(userId);
+      }
+
+      // sleep_history (সম্পূর্ণ প্রাইভেট)
+      match /sleep_history/{document=**} {
+        allow read, write: if isOwner(userId);
+      }
+
+      // notifications (ওনার রিড করতে পারবে, অন্য ইউজার নোটিফিকেশন পাঠাতে রাইট করতে পারবে)
+      match /notifications/{document=**} {
+        allow read: if isOwner(userId);
+        allow write: if isAuthenticated();
+      }
+
+      // বাকি সব নিজের ডাটা (mistakes, mcq_questions, mcq_results, bookmarks,
+      // pdfBookmarks, pomodoroForest, notes/versions ...) — শুধু ওনার
+      match /{rest=**} {
+        allow read, write: if isOwner(userId);
+      }
+    }
+
+    // ==========================================
+    // ২. শেয়ার্ড এবং গ্লোবাল রুমস / চ্যাট রুলস
+    // ==========================================
+
+    // চ্যাট কালেকশন (chats/chatId এবং chats/chatId/messages/msgId)
+    match /chats/{chatId} {
+      allow read, write: if isAuthenticated();
+      match /{document=**} {
+        allow read, write: if isAuthenticated();
+      }
+    }
+
+    // কনভারসেশন কালেকশন
+    match /conversations/{convId} {
+      allow read, write: if isAuthenticated();
+      match /{document=**} {
+        allow read, write: if isAuthenticated();
+      }
+    }
+
+    // পার্টনার রুম কালেকশন
+    match /partner_rooms/{roomId} {
+      allow read, write: if isAuthenticated();
+      match /{document=**} {
+        allow read, write: if isAuthenticated();
+      }
+    }
+
+    // স্টাডি রুম কালেকশন
+    match /study_rooms/{roomId} {
+      allow read, write: if isAuthenticated();
+      match /{document=**} {
+        allow read, write: if isAuthenticated();
+      }
+    }
+
+    // অ্যাপ কনফিগারেশন (লগইন না থাকলেও রিড করা যাবে, রাইট সম্পূর্ণ বন্ধ)
+    match /app_config/{configId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // ==========================================
+    // ৩. প্রশ্ন-উত্তর ফোরাম
+    // ==========================================
+    // লগইন করা সবাই পড়তে ও প্রশ্ন/উত্তর দিতে পারবে; মুছতে পারবে শুধু লেখক
+    match /forum_posts/{postId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated()
+                    && request.resource.data.authorId == request.auth.uid;
+      allow update: if isAuthenticated();   // উত্তরের সংখ্যা, ভোট
+      allow delete: if isAuthenticated()
+                    && resource.data.authorId == request.auth.uid;
+
+      match /answers/{answerId} {
+        allow read: if isAuthenticated();
+        allow create: if isAuthenticated()
+                      && request.resource.data.authorId == request.auth.uid;
+        allow update: if isAuthenticated();   // ভোট, "সেরা উত্তর"
+        allow delete: if isAuthenticated()
+                      && resource.data.authorId == request.auth.uid;
+      }
+    }
+  }
+}
