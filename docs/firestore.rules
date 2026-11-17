@@ -148,20 +148,39 @@ service cloud.firestore {
     // ==========================================
     // ৩. প্রশ্ন-উত্তর ফোরাম
     // ==========================================
-    // লগইন করা সবাই পড়তে ও প্রশ্ন/উত্তর দিতে পারবে; মুছতে পারবে শুধু লেখক
+    // প্রশ্ন দুই রকম: visibility == 'public' (সবাই দেখবে) অথবা
+    // 'friends' (শুধু allowedUids তালিকার মানুষ দেখবে)। মুছতে পারবে শুধু লেখক।
     match /forum_posts/{postId} {
-      allow read: if isAuthenticated();
+      function canSee(post) {
+        return isAuthenticated() && (
+          post.visibility == 'public'
+          || request.auth.uid in post.allowedUids
+          || post.authorId == request.auth.uid
+          || !('visibility' in post)          // পুরনো পোস্ট (এই নিয়মের আগের)
+        );
+      }
+
+      allow read: if canSee(resource.data);
       allow create: if isAuthenticated()
-                    && request.resource.data.authorId == request.auth.uid;
-      allow update: if isAuthenticated();   // উত্তরের সংখ্যা, ভোট
+                    && request.resource.data.authorId == request.auth.uid
+                    && request.resource.data.visibility in ['public', 'friends'];
+      // উত্তরের সংখ্যা, ভোট, "সমাধান হয়েছে" — যে দেখতে পায় সে বদলাতে পারে,
+      // কিন্তু কে দেখবে আর লেখক কে, তা শুধু লেখক বদলাতে পারে
+      allow update: if canSee(resource.data)
+                    && (resource.data.authorId == request.auth.uid
+                        || !request.resource.data.diff(resource.data).affectedKeys()
+                              .hasAny(['visibility', 'allowedUids', 'authorId']));
       allow delete: if isAuthenticated()
                     && resource.data.authorId == request.auth.uid;
 
       match /answers/{answerId} {
-        allow read: if isAuthenticated();
-        allow create: if isAuthenticated()
+        function postVisible() {
+          return canSee(get(/databases/$(database)/documents/forum_posts/$(postId)).data);
+        }
+        allow read: if postVisible();
+        allow create: if postVisible()
                       && request.resource.data.authorId == request.auth.uid;
-        allow update: if isAuthenticated();   // ভোট, "সেরা উত্তর"
+        allow update: if postVisible();   // ভোট, "সেরা উত্তর"
         allow delete: if isAuthenticated()
                       && resource.data.authorId == request.auth.uid;
       }

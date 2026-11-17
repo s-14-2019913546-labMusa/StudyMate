@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -33,15 +35,67 @@ class _ForumScreenState extends State<ForumScreen> {
   final _search = TextEditingController();
   String _q = '';
 
+  // তালিকা তিন ভাগ থেকে আসে: সবার জন্য পোস্ট, যেগুলোতে আমি ফ্রেন্ড হিসেবে আছি,
+  // আর আমার নিজের পোস্ট। Firestore rules প্রতিটা ভাগ আলাদা করে মেলাতে পারে।
+  final Map<String, StreamSubscription> _subs = {};
+  final Map<String, List<QueryDocumentSnapshot<Map<String, dynamic>>>> _parts = {};
+  Object? _error;
+
   @override
-  void dispose() {
-    _search.dispose();
-    super.dispose();
+  void initState() {
+    super.initState();
+    final me = FirebaseAuth.instance.currentUser?.uid;
+    final col = FirebaseFirestore.instance.collection('forum_posts');
+    _listen('public', col.where('visibility', isEqualTo: 'public'));
+    if (me != null) {
+      _listen('friends', col.where('allowedUids', arrayContains: me));
+      _listen('mine', col.where('authorId', isEqualTo: me));
+    }
   }
 
-  Query<Map<String, dynamic>> get _query {
-    // বিষয় দিয়ে ছাঁকা ফোনেই হয়, যাতে Firestore-এ আলাদা index বানাতে না হয়
-    return FirebaseFirestore.instance.collection('forum_posts').orderBy('createdAt', descending: true).limit(200);
+  void _listen(String key, Query<Map<String, dynamic>> q, {bool ordered = true}) {
+    // নতুনগুলো আগে আনতে index লাগে; index না থাকলে index ছাড়াই এনে ফোনে সাজাই।
+    final query = ordered ? q.orderBy('createdAt', descending: true).limit(200) : q.limit(300);
+    _subs[key]?.cancel();
+    _subs[key] = query.snapshots().listen(
+      (s) {
+        if (!mounted) return;
+        setState(() => _parts[key] = s.docs);
+      },
+      onError: (Object e) {
+        if (ordered && e is FirebaseException && e.code == 'failed-precondition') {
+          debugPrint('Forum "$key": index missing, loading without order. ${e.message}');
+          _listen(key, q, ordered: false);
+          return;
+        }
+        debugPrint('Forum "$key" failed: $e');
+        if (mounted) setState(() => _error = e);
+      },
+    );
+  }
+
+  List<QueryDocumentSnapshot<Map<String, dynamic>>>? get _allDocs {
+    if (_parts.isEmpty) return null;
+    final byId = <String, QueryDocumentSnapshot<Map<String, dynamic>>>{};
+    for (final list in _parts.values) {
+      for (final d in list) {
+        byId[d.id] = d;
+      }
+    }
+    final docs = byId.values.toList();
+    int ms(QueryDocumentSnapshot<Map<String, dynamic>> d) =>
+        (d.data()['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ?? DateTime.now().millisecondsSinceEpoch;
+    docs.sort((a, b) => ms(b).compareTo(ms(a)));
+    return docs;
+  }
+
+  @override
+  void dispose() {
+    for (final s in _subs.values) {
+      s.cancel();
+    }
+    _search.dispose();
+    super.dispose();
   }
 
   @override
@@ -107,23 +161,23 @@ class _ForumScreenState extends State<ForumScreen> {
             ),
           ),
           Expanded(
-            child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-              stream: _query.snapshots(),
-              builder: (context, snap) {
-                if (snap.hasError) {
+            child: Builder(
+              builder: (context) {
+                final all = _allDocs;
+                if (all == null && _error != null) {
                   return Center(
                     child: Padding(
                       padding: const EdgeInsets.all(24),
                       child: Text(
-                        trx('The forum could not load. The Firestore rules need the forum_posts block (see docs/firestore-rules-additions.md).\n\n${snap.error}',
-                            'ফোরাম লোড হয়নি। Firestore rules-এ forum_posts-এর অংশ যোগ করতে হবে (docs/firestore-rules-additions.md দেখুন)।\n\n${snap.error}'),
+                        trx('The forum could not load. Update the Firestore rules (docs/firestore.rules).\n\n$_error',
+                            'ফোরাম লোড হয়নি। Firestore rules আপডেট করতে হবে (docs/firestore.rules দেখুন)।\n\n$_error'),
                         textAlign: TextAlign.center,
                       ),
                     ),
                   );
                 }
-                if (!snap.hasData) return const SkeletonCardList();
-                var docs = snap.data!.docs;
+                if (all == null) return const SkeletonCardList();
+                var docs = all;
                 if (_subject != null) docs = docs.where((d) => d.data()['subject'] == _subject).toList();
                 if (_unansweredOnly) docs = docs.where((d) => ((d.data()['answerCount'] as num?) ?? 0) == 0).toList();
                 if (_q.isNotEmpty) {
@@ -162,7 +216,7 @@ class _ForumScreenState extends State<ForumScreen> {
                         subtitle: Padding(
                           padding: const EdgeInsets.only(top: 4),
                           child: Text(
-                            '${m['subject'] ?? ''} · ${m['authorName'] ?? ''} · ${_ago(m['createdAt'] as Timestamp?)}',
+                            '${m['visibility'] == 'friends' ? '👥 ' : ''}${m['subject'] ?? ''} · ${m['authorName'] ?? ''} · ${_ago(m['createdAt'] as Timestamp?)}',
                             style: const TextStyle(fontSize: 12),
                           ),
                         ),
@@ -200,6 +254,7 @@ class _AskSheetState extends State<_AskSheet> {
   final _body = TextEditingController();
   String _subject = _forumSubjects.first;
   bool _busy = false;
+  bool _friendsOnly = false;
 
   @override
   void dispose() {
@@ -214,6 +269,25 @@ class _AskSheetState extends State<_AskSheet> {
     setState(() => _busy = true);
     final messenger = ScaffoldMessenger.of(context);
     try {
+      // "শুধু ফ্রেন্ড" হলে এখনকার ফ্রেন্ড তালিকা পোস্টের সাথে রাখা হয়;
+      // Firestore rules এই তালিকা দেখে ঠিক করে কে পড়তে পারবে।
+      final allowed = <String>[u.uid];
+      if (_friendsOnly) {
+        final fr = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(u.uid)
+            .collection('friends')
+            .where('status', isEqualTo: 'accepted')
+            .get();
+        allowed.addAll(fr.docs.map((d) => d.id));
+        if (allowed.length == 1) {
+          messenger.showSnackBar(SnackBar(
+              content: Text(trx('You have no friends added yet. Add friends in Social Hub, or post for everyone.',
+                  'এখনো কোনো ফ্রেন্ড নেই। Social Hub-এ ফ্রেন্ড যোগ করুন, অথবা "সবাই" বেছে পোস্ট করুন।'))));
+          if (mounted) setState(() => _busy = false);
+          return;
+        }
+      }
       await FirebaseFirestore.instance.collection('forum_posts').add({
         'title': _title.text.trim(),
         'body': _body.text.trim(),
@@ -223,9 +297,14 @@ class _AskSheetState extends State<_AskSheet> {
         'createdAt': FieldValue.serverTimestamp(),
         'answerCount': 0,
         'solved': false,
+        'visibility': _friendsOnly ? 'friends' : 'public',
+        'allowedUids': _friendsOnly ? allowed : <String>[],
       });
       if (mounted) Navigator.pop(context);
-      messenger.showSnackBar(SnackBar(content: Text(trx('Question posted ✓', 'প্রশ্ন পোস্ট হয়েছে ✓'))));
+      messenger.showSnackBar(SnackBar(
+          content: Text(_friendsOnly
+              ? trx('Posted for your ${allowed.length - 1} friends ✓', 'আপনার ${allowed.length - 1} জন ফ্রেন্ডের জন্য পোস্ট হয়েছে ✓')
+              : trx('Question posted ✓', 'প্রশ্ন পোস্ট হয়েছে ✓'))));
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(trx('Could not post: $e', 'পোস্ট হয়নি: $e'))));
       if (mounted) setState(() => _busy = false);
@@ -271,6 +350,27 @@ class _AskSheetState extends State<_AskSheet> {
                 alignLabelWithHint: true,
                 border: const OutlineInputBorder(),
               ),
+            ),
+            const SizedBox(height: 12),
+            Text(trx('Who can see it?', 'কে দেখতে পাবে?'), style: const TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<bool>(
+                segments: [
+                  ButtonSegment(value: false, icon: const Icon(Icons.public_rounded), label: Text(trx('Everyone', 'সবাই'))),
+                  ButtonSegment(value: true, icon: const Icon(Icons.group_rounded), label: Text(trx('Friends only', 'শুধু ফ্রেন্ড'))),
+                ],
+                selected: {_friendsOnly},
+                onSelectionChanged: (s) => setState(() => _friendsOnly = s.first),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              _friendsOnly
+                  ? trx('Only your current friends can see and answer.', 'শুধু আপনার এখনকার ফ্রেন্ডরা দেখতে ও উত্তর দিতে পারবেন।')
+                  : trx('Every StudyMate user can see and answer.', 'StudyMate-এর সবাই দেখতে ও উত্তর দিতে পারবেন।'),
+              style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
             ),
             const SizedBox(height: 6),
             Text(trx('Be kind. No personal information.', 'ভদ্র ভাষা ব্যবহার করুন, ব্যক্তিগত তথ্য দেবেন না।'),
@@ -403,6 +503,20 @@ class _ForumPostScreenState extends State<ForumPostScreen> {
                               const SizedBox(height: 6),
                               Text('${p['subject'] ?? ''} · ${p['authorName'] ?? ''} · ${_ago(p['createdAt'] as Timestamp?)}',
                                   style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                              const SizedBox(height: 4),
+                              Row(
+                                children: [
+                                  Icon(p['visibility'] == 'friends' ? Icons.group_rounded : Icons.public_rounded,
+                                      size: 14, color: scheme.onSurfaceVariant),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    p['visibility'] == 'friends'
+                                        ? trx('Friends only', 'শুধু ফ্রেন্ডরা দেখছেন')
+                                        : trx('Everyone', 'সবাই দেখছেন'),
+                                    style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                                  ),
+                                ],
+                              ),
                               if ((p['body'] ?? '').toString().isNotEmpty) ...[
                                 const SizedBox(height: 10),
                                 Text(p['body'].toString(), style: const TextStyle(height: 1.5)),
