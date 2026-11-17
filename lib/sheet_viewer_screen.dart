@@ -2,14 +2,19 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 import 'google_sheet_routine_service.dart';
 import 'language_manager.dart';
 
-/// Google Sheet-টা অ্যাপের ভেতরেই টেবিলের মতো দেখায়।
-/// শেষবার খোলা কপি ফোনে রাখে, তাই ইন্টারনেট না থাকলেও দেখা যায়।
+/// Google Sheet অ্যাপের ভেতরেই দেখায়, দুইভাবে:
+///  • টেবিল — খোঁজা, সারি পুরোটা পড়া/কপি, ফোনে রাখা কপি (অফলাইন)।
+///  • শিটের মতো — Google Sheets-এ যেমন আছে হুবহু (রং, মার্জ করা ঘর), ইন্টারনেট লাগে।
+/// নিচের ট্যাব দিয়ে শিটের এক পাতা থেকে আরেক পাতায় যাওয়া যায়।
 class SheetViewerScreen extends StatefulWidget {
   final String url;
   final String title;
@@ -18,6 +23,40 @@ class SheetViewerScreen extends StatefulWidget {
   @override
   State<SheetViewerScreen> createState() => _SheetViewerScreenState();
 }
+
+/// শিটের একটা পাতা (ট্যাব)।
+class SheetTab {
+  final String name;
+  final String gid;
+  const SheetTab(this.name, this.gid);
+}
+
+String? sheetIdFromUrl(String url) => RegExp(r'/spreadsheets/d/([a-zA-Z0-9-_]+)').firstMatch(url)?.group(1);
+
+String? gidFromUrl(String url) => RegExp(r'[#&?]gid=([0-9]+)').firstMatch(url)?.group(1);
+
+/// শিটের htmlview পাতা থেকে সব ট্যাবের নাম আর gid বের করে।
+List<SheetTab> parseSheetTabs(String html) {
+  final re = RegExp(r'\{name: "((?:[^"\\]|\\.)*)", pageUrl: "(?:[^"\\]|\\.)*", gid: "([0-9]+)"');
+  final seen = <String>{};
+  final tabs = <SheetTab>[];
+  for (final m in re.allMatches(html)) {
+    final gid = m.group(2)!;
+    if (!seen.add(gid)) continue;
+    tabs.add(SheetTab(_unescapeJs(m.group(1)!).replaceAll('_', ' '), gid));
+  }
+  return tabs;
+}
+
+String _unescapeJs(String s) => s.replaceAllMapped(
+      RegExp(r'\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)'),
+      (m) {
+        final e = m.group(1)!;
+        if (e.startsWith('x') && e.length == 3) return String.fromCharCode(int.parse(e.substring(1), radix: 16));
+        if (e.startsWith('u') && e.length == 5) return String.fromCharCode(int.parse(e.substring(1), radix: 16));
+        return e;
+      },
+    );
 
 /// CSV লেখাকে সারি/ঘরে ভাগ করে। কোটেশনের ভেতরের কমা ও নতুন লাইনও ঠিক রাখে।
 List<List<String>> parseCsvTable(String csv) {
@@ -75,6 +114,13 @@ List<List<String>> parseCsvTable(String csv) {
 }
 
 class _SheetViewerScreenState extends State<SheetViewerScreen> {
+  static const _modePrefKey = 'sheet_view_mode_v1'; // 'table' বা 'sheet'
+
+  late final String? _sheetId = sheetIdFromUrl(widget.url);
+  List<SheetTab> _tabs = const [];
+  String? _gid; // এখন কোন পাতা খোলা
+  bool _asSheet = false; // true = Google Sheets-এর মতো
+
   List<List<String>>? _rows;
   DateTime? _savedAt; // কখনকার কপি দেখাচ্ছি
   bool _offline = false;
@@ -84,12 +130,14 @@ class _SheetViewerScreenState extends State<SheetViewerScreen> {
   final _search = TextEditingController();
   final _hScroll = ScrollController();
 
-  String get _cacheKey => 'sheet_view_cache_${base64Url.encode(utf8.encode(widget.url.trim()))}';
+  WebViewController? _web;
+  int _webProgress = 0;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _gid = gidFromUrl(widget.url);
+    _start();
   }
 
   @override
@@ -99,7 +147,63 @@ class _SheetViewerScreenState extends State<SheetViewerScreen> {
     super.dispose();
   }
 
-  Future<void> _load() async {
+  // ───────── ফোনে রাখা কপি ─────────
+  String _key(String what) => 'sheet_view_${what}_${base64Url.encode(utf8.encode('${_sheetId ?? widget.url.trim()}|${_gid ?? ''}'))}';
+  String get _tabsKey => 'sheet_view_tabs_${_sheetId ?? widget.url.trim()}';
+
+  Future<void> _start() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _asSheet = prefs.getString(_modePrefKey) == 'sheet';
+      final cachedTabs = prefs.getString(_tabsKey);
+      if (cachedTabs != null) {
+        _tabs = [
+          for (final t in jsonDecode(cachedTabs) as List) SheetTab(t['n'] as String, t['g'] as String),
+        ];
+      }
+    } catch (e) {
+      debugPrint('Sheet viewer prefs failed: $e');
+    }
+    _gid ??= _tabs.isNotEmpty ? _tabs.first.gid : null;
+    if (mounted) setState(() {});
+    _loadTabs();
+    if (_asSheet) {
+      _openWeb();
+    } else {
+      _loadTable();
+    }
+  }
+
+  Future<void> _loadTabs() async {
+    if (_sheetId == null) return;
+    try {
+      final res = await http
+          .get(Uri.parse('https://docs.google.com/spreadsheets/d/$_sheetId/htmlview'))
+          .timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200) return;
+      final tabs = parseSheetTabs(utf8.decode(res.bodyBytes));
+      if (tabs.isEmpty || !mounted) return;
+      setState(() {
+        _tabs = tabs;
+        _gid ??= tabs.first.gid;
+      });
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_tabsKey, jsonEncode([for (final t in tabs) {'n': t.name, 'g': t.gid}]));
+    } catch (e) {
+      debugPrint('Sheet tabs failed: $e');
+    }
+  }
+
+  String get _csvSource => _sheetId == null
+      ? widget.url
+      : 'https://docs.google.com/spreadsheets/d/$_sheetId/export?format=csv${_gid == null ? '' : '&gid=$_gid'}';
+
+  String get _webUrl => _sheetId == null
+      ? widget.url
+      : 'https://docs.google.com/spreadsheets/d/$_sheetId/htmlview/sheet?headers=true${_gid == null ? '' : '&gid=$_gid'}';
+
+  Future<void> _loadTable() async {
+    final gidAtStart = _gid;
     setState(() {
       _loading = true;
       _error = null;
@@ -107,7 +211,7 @@ class _SheetViewerScreenState extends State<SheetViewerScreen> {
     SharedPreferences? prefs;
     try {
       prefs = await SharedPreferences.getInstance();
-      final cached = prefs.getString(_cacheKey);
+      final cached = prefs.getString(_key('csv'));
       if (cached != null && _rows == null) {
         final m = jsonDecode(cached) as Map<String, dynamic>;
         setState(() {
@@ -121,14 +225,14 @@ class _SheetViewerScreenState extends State<SheetViewerScreen> {
     }
 
     try {
-      final csv = await GoogleSheetRoutineService.fetchCsvContent(widget.url);
+      final csv = await GoogleSheetRoutineService.fetchCsvContent(_csvSource);
       final now = DateTime.now();
       try {
-        await prefs?.setString(_cacheKey, jsonEncode({'csv': csv, 'at': now.toIso8601String()}));
+        await prefs?.setString(_key('csv'), jsonEncode({'csv': csv, 'at': now.toIso8601String()}));
       } catch (e) {
         debugPrint('Sheet cache write failed: $e');
       }
-      if (!mounted) return;
+      if (!mounted || gidAtStart != _gid) return; // এর মধ্যে অন্য পাতায় গেলে বাদ
       setState(() {
         _rows = parseCsvTable(csv);
         _savedAt = now;
@@ -136,7 +240,7 @@ class _SheetViewerScreenState extends State<SheetViewerScreen> {
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || gidAtStart != _gid) return;
       setState(() {
         _loading = false;
         _error = e.toString().replaceFirst('Exception: ', '');
@@ -144,6 +248,81 @@ class _SheetViewerScreenState extends State<SheetViewerScreen> {
     }
   }
 
+  void _openWeb() {
+    final c = _web ??= WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..enableZoom(true)
+      ..setNavigationDelegate(NavigationDelegate(
+        onProgress: (p) {
+          if (mounted) setState(() => _webProgress = p);
+        },
+        onNavigationRequest: (req) {
+          // শিটের ভেতরের লিংক (অন্য সাইট) বাইরের ব্রাউজারে খোলে
+          if (req.url.contains('docs.google.com/spreadsheets') || req.url.startsWith('about:')) {
+            return NavigationDecision.navigate;
+          }
+          launchUrl(Uri.parse(req.url), mode: LaunchMode.externalApplication);
+          return NavigationDecision.prevent;
+        },
+      ));
+    _webProgress = 0;
+    c.loadRequest(Uri.parse(_webUrl));
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _setMode(bool asSheet) async {
+    if (asSheet == _asSheet) return;
+    setState(() => _asSheet = asSheet);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_modePrefKey, asSheet ? 'sheet' : 'table');
+    } catch (_) {}
+    if (asSheet) {
+      _openWeb();
+    } else if (_rows == null) {
+      _loadTable();
+    }
+  }
+
+  void _selectTab(String gid) {
+    if (gid == _gid) return;
+    setState(() {
+      _gid = gid;
+      _rows = null;
+      _savedAt = null;
+      _offline = false;
+      _error = null;
+      _q = '';
+      _search.clear();
+    });
+    if (_asSheet) {
+      _openWeb();
+    } else {
+      _loadTable();
+    }
+  }
+
+  void _reload() {
+    if (_asSheet) {
+      _openWeb();
+    } else {
+      _loadTable();
+    }
+    _loadTabs();
+  }
+
+  Future<void> _openInSheetsApp() async {
+    final link = _sheetId == null
+        ? widget.url
+        : 'https://docs.google.com/spreadsheets/d/$_sheetId/edit${_gid == null ? '' : '#gid=$_gid'}';
+    final ok = await launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(trx('Could not open Google Sheets.', 'Google Sheets খোলা যায়নি।'))));
+    }
+  }
+
+  // ───────── টেবিল ─────────
   List<int> get _visibleRowIndexes {
     final rows = _rows ?? const <List<String>>[];
     if (_q.isEmpty) return List.generate(rows.length, (i) => i);
@@ -228,25 +407,56 @@ class _SheetViewerScreenState extends State<SheetViewerScreen> {
     );
   }
 
+  // ───────── স্ক্রিন ─────────
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final rows = _rows;
+    final busy = _asSheet ? _webProgress < 100 : _loading;
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.title, overflow: TextOverflow.ellipsis),
         actions: [
           IconButton(
             tooltip: trx('Reload', 'আবার আনুন'),
-            onPressed: _loading ? null : _load,
+            onPressed: _reload,
             icon: const Icon(Icons.refresh_rounded),
+          ),
+          PopupMenuButton<String>(
+            onSelected: (v) {
+              if (v == 'app') _openInSheetsApp();
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'app',
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.open_in_new_rounded),
+                  title: Text(trx('Open in Google Sheets (edit)', 'Google Sheets-এ খুলুন (এডিট)')),
+                ),
+              ),
+            ],
           ),
         ],
       ),
       body: Column(
         children: [
-          if (_loading) const LinearProgressIndicator(minHeight: 2),
-          if (rows != null && (_offline || _error != null))
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+            child: SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<bool>(
+                segments: [
+                  ButtonSegment(value: true, icon: const Icon(Icons.grid_on_rounded), label: Text(trx('As in Sheets', 'শিটের মতো'))),
+                  ButtonSegment(value: false, icon: const Icon(Icons.table_rows_rounded), label: Text(trx('Simple table', 'সহজ টেবিল'))),
+                ],
+                selected: {_asSheet},
+                onSelectionChanged: (s) => _setMode(s.first),
+              ),
+            ),
+          ),
+          if (busy) const LinearProgressIndicator(minHeight: 2) else const SizedBox(height: 2),
+          if (!_asSheet && rows != null && (_offline || _error != null))
             Container(
               width: double.infinity,
               color: scheme.tertiaryContainer,
@@ -259,14 +469,14 @@ class _SheetViewerScreenState extends State<SheetViewerScreen> {
                 style: TextStyle(fontSize: 12, color: scheme.onTertiaryContainer),
               ),
             ),
-          if (rows != null && rows.isNotEmpty)
+          if (!_asSheet && rows != null && rows.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
               child: TextField(
                 controller: _search,
                 onChanged: (v) => setState(() => _q = v.trim()),
                 decoration: InputDecoration(
-                  hintText: trx('Search in the sheet', 'শিটে খুঁজুন'),
+                  hintText: trx('Search in this page', 'এই পাতায় খুঁজুন'),
                   prefixIcon: const Icon(Icons.search_rounded),
                   suffixIcon: _q.isEmpty
                       ? null
@@ -284,13 +494,46 @@ class _SheetViewerScreenState extends State<SheetViewerScreen> {
                 ),
               ),
             ),
-          Expanded(child: _body(rows, scheme)),
+          Expanded(
+            child: _asSheet
+                ? (_web == null ? const SizedBox.shrink() : WebViewWidget(controller: _web!))
+                : _tableBody(rows, scheme),
+          ),
+          if (_tabs.length > 1) _tabBar(scheme),
         ],
       ),
     );
   }
 
-  Widget _body(List<List<String>>? rows, ColorScheme scheme) {
+  /// Google Sheets-এর মতো নিচে পাতার ট্যাব
+  Widget _tabBar(ColorScheme scheme) {
+    return Material(
+      color: scheme.surfaceContainer,
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 52,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            children: [
+              for (final t in _tabs)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: ChoiceChip(
+                    label: Text(t.name),
+                    selected: t.gid == _gid,
+                    onSelected: (_) => _selectTab(t.gid),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _tableBody(List<List<String>>? rows, ColorScheme scheme) {
     if (rows == null) {
       if (_loading) return const SizedBox.shrink();
       return Center(
@@ -304,7 +547,7 @@ class _SheetViewerScreenState extends State<SheetViewerScreen> {
               Text(_error ?? '', textAlign: TextAlign.center),
               const SizedBox(height: 12),
               FilledButton.icon(
-                onPressed: _load,
+                onPressed: _loadTable,
                 icon: const Icon(Icons.refresh_rounded),
                 label: Text(trx('Try again', 'আবার চেষ্টা করুন')),
               ),
@@ -314,7 +557,7 @@ class _SheetViewerScreenState extends State<SheetViewerScreen> {
       );
     }
     if (rows.isEmpty) {
-      return Center(child: Text(trx('This sheet is empty.', 'শিটটা খালি।')));
+      return Center(child: Text(trx('This page is empty.', 'এই পাতাটা খালি।')));
     }
 
     final widths = _columnWidths(rows);
@@ -370,18 +613,15 @@ class _SheetViewerScreenState extends State<SheetViewerScreen> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  _q.isEmpty
-                      ? trx('${rows.length} rows · tap a row to read it in full',
-                          '${LanguageManager.toBnDigits('${rows.length}')}টি সারি · পুরোটা পড়তে সারিতে চাপুন')
-                      : trx('${visible.length - 1} matches', '${LanguageManager.toBnDigits('${visible.length - 1}')}টি মিলেছে'),
-                  style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                ),
-              ),
-            ],
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              _q.isEmpty
+                  ? trx('${rows.length} rows · tap a row to read it in full',
+                      '${LanguageManager.toBnDigits('${rows.length}')}টি সারি · পুরোটা পড়তে সারিতে চাপুন')
+                  : trx('${visible.length - 1} matches', '${LanguageManager.toBnDigits('${visible.length - 1}')}টি মিলেছে'),
+              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+            ),
           ),
         ),
         Expanded(
