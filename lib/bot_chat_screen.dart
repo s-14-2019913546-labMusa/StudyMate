@@ -16,9 +16,15 @@ import 'nightly_summary_service.dart';
 import 'quick_add_task.dart';
 import 'routine_assistant.dart';
 import 'routine_intent.dart';
+import 'sheet_viewer_screen.dart';
+import 'sheets_edit_service.dart';
+import 'study_habits_service.dart';
+import 'study_log.dart';
+import 'study_log_service.dart';
 import 'task_notification_actions.dart';
 
 part 'bot_routine.dart';
+part 'bot_study_log.dart';
 
 class BotChatMessage {
   final String id;
@@ -429,7 +435,20 @@ class _BotChatScreenState extends State<BotChatScreen> {
       return;
     }
 
-    // 2. রুটিন: "এখন কী পড়ব", "কাল ৭টায় গণিত ২ ঘণ্টা", "ইংরেজিটা ৯টায় সরাও" ...
+    // 2. পড়ার লগ: "এখন ২ ঘণ্টা ইংরেজি পড়লাম - শেষ" (সময় থাকে, তাই রুটিন-যোগের আগে দেখতে হয়)
+    final studyLog = StudyLogParser.parse(input);
+    if (studyLog != null) {
+      await _handleStudyLog(studyLog);
+      return;
+    }
+    // 3. শিটের আদেশ: "শিট থেকে কালকের রুটিন বসাও", "ইংরেজি শেষ", "আজ কত পড়লাম"
+    final sheetCmd = StudyLogParser.parseSheetCommand(input);
+    if (sheetCmd != null) {
+      await _handleSheetCommand(sheetCmd);
+      return;
+    }
+
+    // 4. রুটিন: "এখন কী পড়ব", "কাল ৭টায় গণিত ২ ঘণ্টা", "ইংরেজিটা ৯টায় সরাও" ...
     final routineIntent = RoutineIntentParser.parse(input);
     if (routineIntent != null) {
       await _handleRoutineIntent(routineIntent);
@@ -1590,6 +1609,13 @@ class _BotChatScreenState extends State<BotChatScreen> {
               '• *ফিজিক্স কালকে দাও* — অন্য দিনে নেওয়া\n'
               '• *রসায়ন বাদ দাও* — মুছে ফেলা (ফেরত আনা যায়)\n'
               '• *কালকের প্ল্যান* — বাকি টাস্ক কালকে, সাপ্তাহিক রুটিন বসানো (`/plan`)\n\n'
+              '📝 **পড়ার লগ ও Google Sheet:**\n'
+              '• *এখন ২ ঘণ্টা ইংরেজি পড়লাম - শেষ* — লগ: রুটিনে ✓, শিটের "পড়ার লগ" পাতায় সারি\n'
+              '• *গণিত দেড় ঘণ্টা পড়েছি, টপিক: সূচক, অর্ধেক* — টপিক ও অবস্থাসহ\n'
+              '• *চর্যাপদ ১ ঘণ্টা পড়লাম শেষ* — সিলেবাস শিটে টপিকের স্ট্যাটাস/সময়ও বদলায়\n'
+              '• *ইংরেজি শেষ* / *শিটে গণিত অর্ধেক লিখো* — রুটিন ও শিটে অবস্থা\n'
+              '• *শিট থেকে কালকের রুটিন বসাও* (আজ/কাল/পরশু/সপ্তাহ)\n'
+              '• *আজ কত পড়লাম* — আজকের লগ · *লগ শিট বদলাও* — কোন শিটে লগ যাবে\n\n'
               '📚 **অন্যান্য:**\n'
               '📅 `/routine` — আজকের রুটিন ও লাইভ টাস্ক বিশ্লেষণ\n'
               '🔄 `/revision` — ১-৪-৭ স্পেসড রিপিটেশন রিভিশন শিডিউল\n'

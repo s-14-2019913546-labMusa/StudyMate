@@ -153,6 +153,16 @@ class RoutineIntentParser {
     return out.toList();
   }
 
+  /// [hay] লেখায় [query] বিষয়টা আছে কি না (ইংরেজি ↔ English ইত্যাদি মিলিয়ে)
+  static bool mentions(String hay, String query) {
+    if (query.trim().isEmpty) return false;
+    final h = normalize(hay);
+    return _variants(query).any((v) => h.contains(v));
+  }
+
+  /// জানা বিষয়ের সব নাম (বাংলা + ইংরেজি)
+  static Iterable<String> get knownSubjectWords => _synonyms.entries.expand((e) => [e.key, ...e.value]);
+
   /// [tasks]-এর মধ্যে যেগুলোর নাম/বিষয়ে [query] আছে (শেষ না হওয়াগুলো আগে)
   static List<Task> findTasks(List<Task> tasks, String query) {
     final open = tasks.where((t) => !(t.isCompleted || t.status == 'completed')).toList();

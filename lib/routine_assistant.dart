@@ -7,6 +7,8 @@ import 'daily_routine.dart';
 import 'local_notification_service.dart';
 import 'nightly_summary_service.dart';
 import 'quick_add_task.dart';
+import 'routine_intent.dart';
+import 'study_log.dart';
 import 'task_notification_actions.dart';
 
 /// বট যে রুটিনের কাজগুলো করে: টাস্ক যোগ, সরানো, পিছানো, মোছা, কালকে নেওয়া।
@@ -216,6 +218,67 @@ class RoutineAssistant {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('weekly_imported_${dayId(d)}', true);
     return n;
+  }
+
+  /// বটে লেখা পড়ার লগ রুটিনে বসানো: আজকের মিলে যাওয়া টাস্কে সময় যোগ (শেষ হলে ✓),
+  /// না মিললে শেষ-হওয়া নতুন টাস্ক। (টাস্ক, আগের টাস্ক, আগেরটা শেষ করা হলো কি না) ফেরত দেয়।
+  static Future<(Task, Task?, bool)> logStudy(DateTime day, StudyLogEntry e) async {
+    final tasks = await loadDay(day);
+    final match = RoutineIntentParser.findTasks(tasks, e.subject)
+        .where((t) => !t.id.startsWith('log_'))
+        .where((t) => !(t.isCompleted || t.status == 'completed'))
+        .firstOrNull;
+    final secs = e.minutes * 60;
+
+    if (match != null) {
+      final before = match;
+      var completedNow = false;
+      if (e.done) {
+        // নোটিফিকেশনের ✓ এর মতো: XP, নোটিফিকেশন বন্ধ
+        await complete(day, match);
+        completedNow = true;
+      }
+      final fresh = await loadDay(day);
+      final i = fresh.indexWhere((t) => t.id == match.id);
+      if (i < 0) return (match, before, completedNow);
+      final cur = fresh[i];
+      final elapsed = before.elapsedSeconds + secs;
+      final updated = cur.copyWith(
+        elapsedSeconds: elapsed,
+        completedDurationMinutes: e.done ? cur.totalDurationMinutes : (elapsed ~/ 60).clamp(0, cur.totalDurationMinutes > 0 ? cur.totalDurationMinutes : elapsed ~/ 60),
+        status: e.done ? 'completed' : 'paused',
+        isCompleted: e.done,
+        completionNote: [if ((cur.completionNote ?? '').isNotEmpty) cur.completionNote!, if (e.topic.isNotEmpty) e.topic].join(' · '),
+      );
+      fresh[i] = updated;
+      await _saveDay(day, fresh);
+      if (!e.done) {
+        try {
+          await LocalNotificationService.cancelTaskNotifications(match.id);
+        } catch (_) {}
+      }
+      return (updated, before, completedNow);
+    }
+
+    final task = Task(
+      id: 'log_${DateTime.now().millisecondsSinceEpoch}',
+      title: e.subject,
+      subject: e.subject,
+      topic: e.topic,
+      notes: e.raw,
+      startTime: e.start,
+      endTime: e.end,
+      category: 'Study',
+      totalDurationMinutes: e.minutes,
+      completedDurationMinutes: e.minutes,
+      elapsedSeconds: secs,
+      status: 'completed',
+      isCompleted: true,
+      completionNote: e.status == 'শেষ' ? null : e.status,
+    );
+    tasks.add(task);
+    await _saveDay(day, tasks);
+    return (task, null, false);
   }
 
   /// নোটিফিকেশনের ▶ Start / ✓ Complete যেভাবে কাজ করে, ঠিক সেভাবে

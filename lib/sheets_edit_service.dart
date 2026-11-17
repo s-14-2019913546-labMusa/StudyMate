@@ -128,6 +128,36 @@ class SheetsEditService {
         return m == null ? null : int.parse(m.group(1)!);
       });
 
+  /// [title] নামের পাতা না থাকলে বানায়, প্রথম সারিতে [header] লেখে। পাতার gid ফেরত দেয়।
+  static Future<String> ensureTab(String spreadsheetId, String title, List<String> header) async {
+    final existing = (await tabs(spreadsheetId)).where((t) => t.title == title).firstOrNull;
+    if (existing != null) {
+      final rows = await values(spreadsheetId, title);
+      if (rows.isEmpty || rows.first.every((c) => c.trim().isEmpty)) {
+        await updateCells(spreadsheetId, title, 1, {for (var i = 0; i < header.length; i++) i: header[i]});
+      }
+      return existing.gid;
+    }
+    final gid = await _run((api) async {
+      final res = await api.spreadsheets.batchUpdate(
+        sheets.BatchUpdateSpreadsheetRequest(requests: [
+          sheets.Request(
+            addSheet: sheets.AddSheetRequest(
+              properties: sheets.SheetProperties(
+                title: title,
+                gridProperties: sheets.GridProperties(frozenRowCount: 1),
+              ),
+            ),
+          ),
+        ]),
+        spreadsheetId,
+      );
+      return '${res.replies?.first.addSheet?.properties?.sheetId ?? 0}';
+    });
+    await updateCells(spreadsheetId, title, 1, {for (var i = 0; i < header.length; i++) i: header[i]});
+    return gid;
+  }
+
   /// একটা সারি পুরো মুছে দেয় (নিচের সারিগুলো উপরে উঠে আসে)।
   static Future<void> deleteRow(String spreadsheetId, String gid, int rowNumber) => _run((api) async {
         await api.spreadsheets.batchUpdate(

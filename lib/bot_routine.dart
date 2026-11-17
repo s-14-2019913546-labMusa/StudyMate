@@ -343,6 +343,8 @@ extension _RoutineBot on _BotChatScreenState {
           await _rbWhatNow();
         case 'plan_tomorrow':
           await _rbPlanTomorrow();
+        default:
+          await _runStudyLogAction(type, data);
       }
     } catch (e) {
       _botSay(trx('⚠️ Could not do that: $e', '⚠️ কাজটা করা গেল না: $e'));
