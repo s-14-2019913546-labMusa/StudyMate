@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Study Chat: মেসেঞ্জারের মতো Chat Head (অন্য অ্যাপের উপরে ভাসমান), ব্যবহারকারী অনুমতি দিলে -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- পড়ার সময় "বিরক্ত করবেন না" চালু করার জন্য (ব্যবহারকারী সেটিংসে অনুমতি দিলে) -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
@@ -41,6 +43,18 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+
+        <!-- Study Chat-এর Android Bubble জানালা -->
+        <activity
+            android:name=".ChatBubbleActivity"
+            android:exported="false"
+            android:allowEmbedded="true"
+            android:resizeableActivity="true"
+            android:documentLaunchMode="always"
+            android:theme="@style/NormalTheme"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- হোম স্ক্রিন উইজেট -->
         <receiver android:name=".StudyWidgetProvider" android:exported="true">

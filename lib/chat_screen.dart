@@ -17,6 +17,7 @@ import 'group_details_screen.dart';
 import 'chat_profile_screen.dart';
 import 'language_manager.dart';
 import 'chat_theme_manager.dart';
+import 'study_chat/chat_bubble_mode.dart';
 import 'study_chat/chat_core.dart';
 import 'study_chat/chat_pages.dart';
 import 'study_chat/chat_widgets.dart';
@@ -105,6 +106,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _messageController.addListener(_onAnyText);
     _scrollController.addListener(_onScroll);
     ChatCore.openChatId = widget.chatId;
+    ChatBubbleMode.setOpen(widget.chatId);
     ChatCore.markRead(widget.chatId);
     // অন্য কেউ "লিখছে" কিনা — ৭ সেকেন্ড পুরনো হলে লেখাটা সরাতে মাঝে মাঝে আবার আঁকা
     _typingTick = Timer.periodic(const Duration(seconds: 2), (_) {
@@ -254,7 +256,10 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
-    if (ChatCore.openChatId == widget.chatId) ChatCore.openChatId = null;
+    if (ChatCore.openChatId == widget.chatId) {
+      ChatCore.openChatId = null;
+      ChatBubbleMode.setOpen(null);
+    }
     _typing.clear();
     _typingTick?.cancel();
     _recTimer?.cancel();

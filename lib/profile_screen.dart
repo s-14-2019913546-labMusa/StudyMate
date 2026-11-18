@@ -21,6 +21,8 @@ import 'app_entry.dart';
 import 'nightly_summary_service.dart';
 import 'onboarding_screen.dart';
 import 'widgets/avatar_image.dart';
+import 'study_chat/chat_bubble_mode.dart';
+import 'package:chat_bubbles/chat_bubbles.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -307,6 +309,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     Icons.self_improvement_rounded,
                     trx('Focus screen at startup', 'শুরুতে ফোকাস স্ক্রিন'),
                     onTap: () => _showFocusScreenSheet(context),
+                  ),
+                  _buildListTile(
+                    context,
+                    Icons.bubble_chart_rounded,
+                    trx('Chat bubbles', 'চ্যাট বাবল'),
+                    onTap: () => _showChatBubbleSheet(context),
                   ),
 
                   _buildListTile(
@@ -894,6 +902,118 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       minute = picked.minute;
                     });
                   },
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Study Chat: মেসেজ এলে বাবল / চ্যাট হেড / সাধারণ নোটিফিকেশন
+  Future<void> _showChatBubbleSheet(BuildContext context) async {
+    String mode = await ChatBubbleMode.get();
+    final supported = await ChatBubbles.bubblesSupported();
+    bool overlayOk = await ChatBubbles.canDrawOverlays();
+    bool bubblesOk = await ChatBubbles.bubblesAllowed();
+    if (!context.mounted) return;
+    await showModalBottomSheet(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final scheme = Theme.of(ctx).colorScheme;
+          Future<void> refresh() async {
+            overlayOk = await ChatBubbles.canDrawOverlays();
+            bubblesOk = await ChatBubbles.bubblesAllowed();
+            if (ctx.mounted) setSheet(() {});
+          }
+
+          Widget option(String value, IconData icon, String title, String subtitle, {bool enabled = true}) => ListTile(
+                enabled: enabled,
+                minVerticalPadding: 12,
+                leading: Icon(mode == value ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
+                    color: enabled ? scheme.primary : Colors.grey),
+                title: Row(children: [
+                  Icon(icon, size: 20, color: enabled ? scheme.primary : Colors.grey),
+                  const SizedBox(width: 8),
+                  Flexible(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w600))),
+                ]),
+                subtitle: Text(subtitle),
+                onTap: () async {
+                  await ChatBubbleMode.set(value);
+                  setSheet(() => mode = value);
+                  if (value == 'heads' && !overlayOk) await ChatBubbles.requestOverlay();
+                  if (value == 'bubbles' && !bubblesOk) await ChatBubbles.openBubbleSettings();
+                },
+              );
+
+          Widget warning(String text, String button, VoidCallback onPressed) => Container(
+                margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+                padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+                decoration: BoxDecoration(
+                  color: Colors.orange.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(children: [
+                  const Icon(Icons.info_outline_rounded, color: Colors.orange, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(text, style: const TextStyle(fontSize: 13))),
+                  TextButton(onPressed: onPressed, child: Text(button)),
+                ]),
+              );
+
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(8, 16, 8, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(trx('Chat bubbles', 'চ্যাট বাবল'),
+                    style: Theme.of(ctx).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+                  child: Text(
+                    trx('How new Study Chat messages appear when the app is closed',
+                        'অ্যাপ বন্ধ থাকলে Study Chat-এর নতুন মেসেজ কীভাবে দেখাবে'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: scheme.onSurface.withValues(alpha: 0.7)),
+                  ),
+                ),
+                option('off', Icons.notifications_rounded, trx('Off (notification only)', 'বন্ধ (শুধু নোটিফিকেশন)'),
+                    trx('A normal notification', 'সাধারণ নোটিফিকেশন আসবে')),
+                option(
+                  'bubbles',
+                  Icons.bubble_chart_rounded,
+                  'Android Bubbles',
+                  supported
+                      ? trx("Android's own bubble: tap it and a small chat window opens over any app",
+                          'Android-এর নিজস্ব বাবল: চাপলে যেকোনো অ্যাপের উপরে ছোট চ্যাট জানালা খোলে')
+                      : trx('Needs Android 11 or newer', 'Android 11 বা নতুন লাগবে'),
+                  enabled: supported,
+                ),
+                if (mode == 'bubbles' && supported && !bubblesOk)
+                  warning(
+                      trx('Bubbles are off for StudyMate in phone settings', 'ফোনের সেটিংসে StudyMate-এর বাবল বন্ধ আছে'),
+                      trx('Turn on', 'চালু করুন'), () async {
+                    await ChatBubbles.openBubbleSettings();
+                  }),
+                option('heads', Icons.face_retouching_natural_rounded, trx('Chat Heads (Messenger style)', 'চ্যাট হেড (মেসেঞ্জারের মতো)'),
+                    trx('A round photo floats on the screen; drag it anywhere, drop on ✕ to close, tap to open the chat',
+                        'স্ক্রিনে গোল ছবি ভাসবে; টেনে যেকোনো জায়গায় রাখা যায়, ✕-এ ফেললে বন্ধ, চাপলে চ্যাট খোলে')),
+                if (mode == 'heads' && !overlayOk)
+                  warning(
+                      trx('Allow "Display over other apps" for StudyMate', 'StudyMate-কে "অন্য অ্যাপের উপরে দেখানো"-র অনুমতি দিন'),
+                      trx('Allow', 'অনুমতি দিন'), () async {
+                    await ChatBubbles.requestOverlay();
+                  }),
+                const SizedBox(height: 4),
+                TextButton.icon(
+                  onPressed: refresh,
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: Text(trx('I changed the setting, check again', 'সেটিং বদলেছি, আবার দেখুন')),
                 ),
               ],
             ),

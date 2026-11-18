@@ -13,6 +13,9 @@ import 'app_lock_service.dart';
 import 'app_lock_screen.dart';
 import 'sleep_timer_service.dart';
 import 'prayer_timer_service.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:chat_bubbles/chat_bubbles.dart';
+import 'chat_screen.dart';
 
 // Global key for context-less notifications
 final GlobalKey<ScaffoldMessengerState> scaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
@@ -185,6 +188,81 @@ class _StudyMateAppState extends State<StudyMateApp> with WidgetsBindingObserver
                   },
                 )
               : const SplashScreen(),
+        );
+      },
+    );
+  }
+}
+
+/// Android Bubbles-এর ছোট জানালায় চলা আলাদা অ্যাপ: শুধু একটা চ্যাট দেখায়।
+/// (ChatBubbleActivity.kt এই এন্ট্রিপয়েন্ট চালায়)
+@pragma('vm:entry-point')
+Future<void> bubbleMain() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  try {
+    if (Firebase.apps.isEmpty) {
+      await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+    }
+  } catch (e) {
+    debugPrint('bubble firebase: $e');
+  }
+  try {
+    await initializeDateFormatting();
+    await ThemeManager().loadTheme();
+    await LanguageManager().init();
+  } catch (e) {
+    debugPrint('bubble init: $e');
+  }
+  Map<String, dynamic>? chat = await ChatBubbles.launchChat();
+  try {
+    // লগইন তথ্য ফোন থেকে লোড হওয়া পর্যন্ত অপেক্ষা
+    await FirebaseAuth.instance.authStateChanges().first.timeout(const Duration(seconds: 5));
+  } catch (_) {}
+  runApp(_BubbleChatApp(chat: chat));
+}
+
+class _BubbleChatApp extends StatefulWidget {
+  final Map<String, dynamic>? chat;
+  const _BubbleChatApp({this.chat});
+
+  @override
+  State<_BubbleChatApp> createState() => _BubbleChatAppState();
+}
+
+class _BubbleChatAppState extends State<_BubbleChatApp> {
+  Map<String, dynamic>? _chat;
+
+  @override
+  void initState() {
+    super.initState();
+    _chat = widget.chat;
+    // একই বাবল জানালায় অন্য চ্যাটের ইন্টেন্ট এলে
+    ChatBubbles.setOpenHandler((c) => setState(() => _chat = c));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _chat;
+    final isGroup = c?['isGroup'] == true || c?['isGroup'] == 'true';
+    final name = c?['chatName']?.toString();
+    return ListenableBuilder(
+      listenable: Listenable.merge([ThemeManager(), LanguageManager()]),
+      builder: (context, _) {
+        ThemeManager().appIsBengali = LanguageManager().isBengali;
+        return MaterialApp(
+          debugShowCheckedModeBanner: false,
+          scaffoldMessengerKey: scaffoldMessengerKey,
+          navigatorKey: navigatorKey,
+          theme: ThemeManager().currentThemeData,
+          home: (c == null || FirebaseAuth.instance.currentUser == null)
+              ? Scaffold(body: Center(child: Text(trx('Open StudyMate to sign in', 'সাইন ইন করতে StudyMate খুলুন'))))
+              : ChatScreen(
+                  key: ValueKey(c['chatId']),
+                  chatId: c['chatId'].toString(),
+                  chatName: (name == null || name.isEmpty) ? 'Study Chat' : name,
+                  receiverId: isGroup ? null : c['senderId']?.toString(),
+                  isGroupChat: isGroup,
+                ),
         );
       },
     );

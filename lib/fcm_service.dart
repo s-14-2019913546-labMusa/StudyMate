@@ -8,6 +8,8 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'chat_screen.dart';
 import 'main.dart'; // Import main to access the global scaffoldMessengerKey
 import 'study_chat/chat_core.dart';
+import 'study_chat/chat_bubble_mode.dart';
+import 'package:chat_bubbles/chat_bubbles.dart';
 
 @pragma('vm:entry-point')
 Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
@@ -16,6 +18,10 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
       await Firebase.initializeApp();
     }
     debugPrint("Handling background message: ${message.messageId}");
+    // বাবল/চ্যাট হেড ব্যবহারকারীদের কাছে শুধু ডেটা আসে — নোটিফিকেশন আমরাই দেখাই
+    if (message.data['type'] == 'chat' && message.data['dataOnly'] == 'true') {
+      await ChatBubbleMode.showFromData(message.data);
+    }
   } catch (e) {
     debugPrint("FCM background handler error: $e");
   }
@@ -67,9 +73,11 @@ class FcmService {
         // সেই চ্যাট এখন খোলা থাকলে আলাদা করে জানানোর দরকার নেই
         if (message.data['type'] == 'chat' && message.data['chatId'] == ChatCore.openChatId) return;
 
-        if (message.notification != null) {
-          debugPrint('Message also contained a notification: ${message.notification}');
-          
+        final dataOnly = message.data['dataOnly'] == 'true';
+        if (message.notification != null || dataOnly) {
+          final title = message.notification?.title ?? message.data['title'] ?? 'StudyMate Notification';
+          final body = message.notification?.body ?? message.data['body'] ?? '';
+
           // Show foreground notification as a nice SnackBar using the global key
           scaffoldMessengerKey.currentState?.showSnackBar(
             SnackBar(
@@ -78,10 +86,10 @@ class FcmService {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    message.notification!.title ?? 'StudyMate Notification',
+                    title,
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
-                  Text(message.notification!.body ?? ''),
+                  Text(body),
                 ],
               ),
               behavior: SnackBarBehavior.floating,
@@ -106,6 +114,12 @@ class FcmService {
       if (initial != null) {
         Future.delayed(const Duration(seconds: 2), () => _openFromMessage(initial));
       }
+      // বাবল/চ্যাট হেড/আমাদের নিজের নোটিফিকেশন চাপলে
+      ChatBubbles.setOpenHandler(openChat);
+      final launch = await ChatBubbles.launchChat();
+      if (launch != null) {
+        Future.delayed(const Duration(seconds: 2), () => openChat(launch));
+      }
 
       _isInitialized = true;
 
@@ -123,14 +137,22 @@ class FcmService {
 
   /// Study Chat-এর নোটিফিকেশন চাপলে সেই চ্যাট খোলা
   static void _openFromMessage(RemoteMessage message) {
-    final d = message.data;
-    if (d['type'] != 'chat' || d['chatId'] == null) return;
-    final isGroup = d['isGroup'] == 'true';
+    if (message.data['type'] != 'chat') return;
+    openChat(message.data);
+  }
+
+  /// chatId, chatName, isGroup, senderId দিয়ে চ্যাট খোলা
+  static void openChat(Map<String, dynamic> d) {
+    final chatId = d['chatId']?.toString();
+    if (chatId == null || chatId.isEmpty) return;
+    if (ChatCore.openChatId == chatId) return;
+    final isGroup = d['isGroup'] == true || d['isGroup'] == 'true';
+    final name = d['chatName']?.toString();
     navigatorKey.currentState?.push(MaterialPageRoute(
       builder: (_) => ChatScreen(
-        chatId: d['chatId']!,
-        chatName: d['chatName'] ?? 'Study Chat',
-        receiverId: isGroup ? null : d['senderId'],
+        chatId: chatId,
+        chatName: (name == null || name.isEmpty) ? 'Study Chat' : name,
+        receiverId: isGroup ? null : d['senderId']?.toString(),
         isGroupChat: isGroup,
       ),
     ));
@@ -164,6 +186,7 @@ class FcmService {
     if (token != null) {
       await _saveTokenToDatabase(token);
     }
+    await ChatBubbleMode.syncToServer();
   }
 
   static Future<void> _saveTokenToDatabase(String token) async {

@@ -41,40 +41,65 @@ exports.notifyStudyChat = onDocumentCreated("chats/{chatId}/messages/{msgId}", a
   if (targets.length === 0) return;
 
   const userDocs = await Promise.all(targets.map((uid) => admin.firestore().doc(`users/${uid}`).get()));
-  const tokens = [];
-  const owner = [];
+  // বাবল/চ্যাট হেড চালু থাকলে শুধু ডেটা পাঠাই — ফোনের অ্যাপ নিজেই নোটিফিকেশন + বাবল দেখায়
+  const normal = { tokens: [], owner: [] };
+  const bubble = { tokens: [], owner: [] };
   userDocs.forEach((d) => {
     const t = d.exists && d.get("fcmToken");
-    if (t) { tokens.push(t); owner.push(d.id); }
+    if (!t) return;
+    const mode = d.get("chatBubbleMode");
+    const g = mode === "bubbles" || mode === "heads" ? bubble : normal;
+    g.tokens.push(t);
+    g.owner.push(d.id);
   });
-  if (tokens.length === 0) return;
+  if (normal.tokens.length === 0 && bubble.tokens.length === 0) return;
 
   const sender = msg.senderName || "Study Buddy";
   const title = isGroup ? `${chat.groupName || "গ্রুপ"} · ${sender}` : sender;
-  const res = await admin.messaging().sendEachForMulticast({
-    tokens,
-    notification: { title, body: preview(msg) },
-    data: {
-      type: "chat",
-      chatId,
-      isGroup: String(isGroup),
-      senderId: String(msg.senderId || ""),
-      chatName: isGroup ? String(chat.groupName || "Group") : String(sender),
-    },
-    android: {
-      priority: "high",
-      collapseKey: chatId,
-      notification: { channelId: "study_chat", tag: chatId, sound: "default" },
-    },
-  });
+  const body = preview(msg);
+  const data = {
+    type: "chat",
+    chatId,
+    isGroup: String(isGroup),
+    senderId: String(msg.senderId || ""),
+    chatName: isGroup ? String(chat.groupName || "Group") : String(sender),
+  };
+
+  const sends = [];
+  if (normal.tokens.length) {
+    sends.push(admin.messaging().sendEachForMulticast({
+      tokens: normal.tokens,
+      notification: { title, body },
+      data,
+      android: {
+        priority: "high",
+        collapseKey: chatId,
+        notification: { channelId: "study_chat", tag: chatId, sound: "default" },
+      },
+    }).then((res) => ({ res, owner: normal.owner })));
+  }
+  if (bubble.tokens.length) {
+    let photoUrl = "";
+    try {
+      const s = await admin.firestore().doc(`users/${msg.senderId}`).get();
+      const u = s.exists ? String(s.get("photoUrl") || "") : "";
+      if (u.startsWith("https://")) photoUrl = u;
+    } catch (e) { /* ছবি না পেলে নামের অক্ষর দেখাবে */ }
+    sends.push(admin.messaging().sendEachForMulticast({
+      tokens: bubble.tokens,
+      data: { ...data, dataOnly: "true", title, body, sender: String(sender), photoUrl },
+      android: { priority: "high" },
+    }).then((res) => ({ res, owner: bubble.owner })));
+  }
+  const results = await Promise.all(sends);
 
   // পুরনো/বাতিল টোকেন মুছে ফেলা
   const cleanup = [];
-  res.responses.forEach((r, i) => {
+  results.forEach(({ res, owner }) => res.responses.forEach((r, i) => {
     const code = r.error && r.error.code;
     if (code === "messaging/registration-token-not-registered" || code === "messaging/invalid-registration-token") {
       cleanup.push(admin.firestore().doc(`users/${owner[i]}`).update({ fcmToken: admin.firestore.FieldValue.delete() }));
     }
-  });
+  }));
   await Promise.all(cleanup);
 });
