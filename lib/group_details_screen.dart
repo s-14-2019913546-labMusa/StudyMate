@@ -8,6 +8,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'chat_theme_manager.dart';
+import 'study_chat/chat_pages.dart';
 import 'social_hub_screen.dart';
 import 'user_profile_cache.dart';
 
@@ -584,6 +585,33 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                   trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
                   onTap: () => ChatThemeManager.showThemeSelector(context, data['theme'] ?? 'default', _updateTheme),
                 ),
+                ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: theme.colorScheme.secondary.withValues(alpha: 0.1),
+                    child: Icon(Icons.perm_media_rounded, color: theme.colorScheme.secondary),
+                  ),
+                  title: Text(trx('Media, files & links', 'ছবি, ফাইল ও লিংক'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                  trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
+                  onTap: () => Navigator.push(
+                      context, MaterialPageRoute(builder: (_) => ChatMediaScreen(chatId: widget.groupId, title: widget.groupName))),
+                ),
+                Builder(builder: (context) {
+                  final uid = FirebaseAuth.instance.currentUser?.uid;
+                  final muted = (data['notifMutedBy'] as Map?)?[uid] == true;
+                  return SwitchListTile(
+                    secondary: CircleAvatar(
+                      backgroundColor: theme.colorScheme.secondary.withValues(alpha: 0.1),
+                      child: Icon(Icons.notifications_paused_rounded, color: theme.colorScheme.secondary),
+                    ),
+                    title: Text(trx('Mute notifications', 'নোটিফিকেশন বন্ধ'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text(trx('Messages still arrive, just silently', 'মেসেজ আসবে, শুধু নোটিফিকেশন আসবে না')),
+                    value: muted,
+                    onChanged: (v) => FirebaseFirestore.instance
+                        .collection('chats')
+                        .doc(widget.groupId)
+                        .update({'notifMutedBy.$uid': v ? true : FieldValue.delete()}),
+                  );
+                }),
                 const Divider(height: 16, thickness: 0.5),
 
                 // Admin Action Menu

@@ -4,7 +4,10 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'chat_screen.dart';
 import 'main.dart'; // Import main to access the global scaffoldMessengerKey
+import 'study_chat/chat_core.dart';
 
 @pragma('vm:entry-point')
 Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
@@ -43,9 +46,26 @@ class FcmService {
       FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
 
       // 3. Set up foreground message listeners
+      // Study Chat-এর নোটিফিকেশনের জন্য আলাদা চ্যানেল (শব্দ + উপরে ভেসে ওঠা)
+      try {
+        await FlutterLocalNotificationsPlugin()
+            .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+            ?.createNotificationChannel(const AndroidNotificationChannel(
+              'study_chat',
+              'Study Chat',
+              description: 'New messages in Study Chat',
+              importance: Importance.high,
+            ));
+      } catch (e) {
+        debugPrint('chat channel: $e');
+      }
+
       FirebaseMessaging.onMessage.listen((RemoteMessage message) {
         debugPrint('Got a message whilst in the foreground!');
         debugPrint('Message data: ${message.data}');
+
+        // সেই চ্যাট এখন খোলা থাকলে আলাদা করে জানানোর দরকার নেই
+        if (message.data['type'] == 'chat' && message.data['chatId'] == ChatCore.openChatId) return;
 
         if (message.notification != null) {
           debugPrint('Message also contained a notification: ${message.notification}');
@@ -67,6 +87,10 @@ class FcmService {
               behavior: SnackBarBehavior.floating,
               backgroundColor: const Color(0xFF4F46E5), // Indigo Theme Color
               duration: const Duration(seconds: 4),
+              persist: false,
+              action: message.data['type'] == 'chat'
+                  ? SnackBarAction(label: 'Open', textColor: Colors.white, onPressed: () => _openFromMessage(message))
+                  : null,
             ),
           );
         }
@@ -75,7 +99,13 @@ class FcmService {
       // 4. Set up message click handler when app is in background but open
       FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
         debugPrint('A new onMessageOpenedApp event was published!');
+        _openFromMessage(message);
       });
+      // অ্যাপ বন্ধ থাকা অবস্থায় নোটিফিকেশন চেপে খুললে
+      final initial = await _messaging.getInitialMessage();
+      if (initial != null) {
+        Future.delayed(const Duration(seconds: 2), () => _openFromMessage(initial));
+      }
 
       _isInitialized = true;
 
@@ -89,6 +119,21 @@ class FcmService {
     } catch (e) {
       debugPrint("Error initializing FCM: $e");
     }
+  }
+
+  /// Study Chat-এর নোটিফিকেশন চাপলে সেই চ্যাট খোলা
+  static void _openFromMessage(RemoteMessage message) {
+    final d = message.data;
+    if (d['type'] != 'chat' || d['chatId'] == null) return;
+    final isGroup = d['isGroup'] == 'true';
+    navigatorKey.currentState?.push(MaterialPageRoute(
+      builder: (_) => ChatScreen(
+        chatId: d['chatId']!,
+        chatName: d['chatName'] ?? 'Study Chat',
+        receiverId: isGroup ? null : d['senderId'],
+        isGroupChat: isGroup,
+      ),
+    ));
   }
 
   /// Sync/Save the current FCM token to the current user's profile in Firestore

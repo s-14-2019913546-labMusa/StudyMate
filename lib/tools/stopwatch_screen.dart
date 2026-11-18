@@ -516,18 +516,17 @@ class _StopwatchScreenState extends State<StopwatchScreen> with TickerProviderSt
               borderRadius: BorderRadius.circular(16),
               border: Border.all(color: colorScheme.outline.withValues(alpha: 0.3)),
             ),
+            // লেখা লম্বা হলে নিচের লাইনে যায়, সুইচ ডানে থাকে (আগে এখানে হলুদ-কালো দাগ আসত)
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Row(
-                  children: [
-                    Icon(
-                      _alarmEnabled ? Icons.alarm_on_rounded : Icons.alarm_off_rounded,
-                      color: _alarmEnabled ? Colors.orangeAccent : colorScheme.onSurfaceVariant,
-                      size: 26,
-                    ),
-                    const SizedBox(width: 12),
-                    Column(
+                Icon(
+                  _alarmEnabled ? Icons.alarm_on_rounded : Icons.alarm_off_rounded,
+                  color: _alarmEnabled ? Colors.orangeAccent : colorScheme.onSurfaceVariant,
+                  size: 26,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
@@ -549,8 +548,8 @@ class _StopwatchScreenState extends State<StopwatchScreen> with TickerProviderSt
                         ),
                       ],
                     ),
-                  ],
                 ),
+                const SizedBox(width: 8),
                 Switch(
                   value: _alarmEnabled,
                   activeThumbColor: Colors.orangeAccent,

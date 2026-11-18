@@ -184,12 +184,15 @@ class _SocialHubScreenState extends State<SocialHubScreen> with SingleTickerProv
           indicatorColor: Theme.of(context).colorScheme.primary,
           labelColor: Theme.of(context).colorScheme.primary,
           unselectedLabelColor: Colors.grey,
-          tabs: const [
-            Tab(text: 'Chats'),
-            Tab(text: 'Leaderboard'),
-            Tab(text: 'Find Friends'),
-            Tab(text: 'My Friends'),
-            Tab(text: 'Groups'),
+          // পাঁচটা ট্যাবের পুরো নাম যেন দেখা যায় (আগে "Leade…", "Find Fr…" কেটে যেত) — পাশে স্ক্রল হয়
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
+          tabs: [
+            Tab(text: trx('Study Chat', 'স্টাডি চ্যাট')),
+            Tab(text: trx('Leaderboard', 'লিডারবোর্ড')),
+            Tab(text: trx('Find Friends', 'বন্ধু খুঁজুন')),
+            Tab(text: trx('My Friends', 'আমার বন্ধু')),
+            Tab(text: trx('Groups', 'গ্রুপ')),
           ],
         ),
       ),

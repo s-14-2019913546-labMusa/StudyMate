@@ -7,6 +7,8 @@ import 'social_hub_screen.dart';
 import 'task_history_screen.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'chat_theme_manager.dart';
+import 'language_manager.dart' show trx; // শুধু trx; .tr() এখানে easy_localization থেকে আসে
+import 'study_chat/chat_pages.dart';
 import 'widgets/avatar_image.dart';
 
 class ChatProfileScreen extends StatefulWidget {
@@ -291,13 +293,48 @@ class _ChatProfileScreenState extends State<ChatProfileScreen> {
                 color: isDark ? Colors.grey[900] : Colors.grey[100],
                 child: Column(
                   children: [
+                    ListTile(
+                      leading: Icon(Icons.perm_media_outlined, color: theme.colorScheme.primary),
+                      title: Text(trx('Media, files & links', 'ছবি, ফাইল ও লিংক'), style: const TextStyle(fontWeight: FontWeight.w500)),
+                      trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
+                      onTap: () => Navigator.push(
+                          context, MaterialPageRoute(builder: (_) => ChatMediaScreen(chatId: widget.chatId, title: widget.receiverName))),
+                    ),
+                    const Divider(height: 1),
+                    // নোটিফিকেশন বন্ধ (মেসেজ আসবে, শুধু শব্দ/নোটিফিকেশন হবে না)
+                    StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                      stream: FirebaseFirestore.instance.collection('chats').doc(widget.chatId).snapshots(),
+                      builder: (context, snap) {
+                        final uid = FirebaseAuth.instance.currentUser?.uid;
+                        final muted = (snap.data?.data()?['notifMutedBy'] as Map?)?[uid] == true;
+                        return SwitchListTile(
+                          secondary: Icon(Icons.notifications_paused_outlined, color: theme.colorScheme.primary),
+                          title: Text(trx('Mute notifications', 'নোটিফিকেশন বন্ধ'), style: const TextStyle(fontWeight: FontWeight.w500)),
+                          subtitle: Text(trx('Messages still arrive, just silently', 'মেসেজ আসবে, শুধু নোটিফিকেশন আসবে না'),
+                              style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+                          value: muted,
+                          activeThumbColor: theme.colorScheme.primary,
+                          onChanged: (v) => FirebaseFirestore.instance
+                              .collection('chats')
+                              .doc(widget.chatId)
+                              .update({'notifMutedBy.$uid': v ? true : FieldValue.delete()}),
+                        );
+                      },
+                    ),
+                    const Divider(height: 1),
                     SwitchListTile(
-                      secondary: Icon(Icons.notifications_off_outlined, color: theme.colorScheme.primary),
-                      title: Text('Mute Messages'.tr(), style: const TextStyle(fontWeight: FontWeight.w500)),
+                      secondary: Icon(Icons.block_rounded, color: theme.colorScheme.primary),
+                      title: Text(trx('Block messages', 'মেসেজ বন্ধ (ব্লক)'), style: const TextStyle(fontWeight: FontWeight.w500)),
                       subtitle: Text('Turn off messaging for this contact'.tr(), style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
                       value: _isMutedByMe,
                       onChanged: _toggleMute,
                       activeThumbColor: theme.colorScheme.primary,
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.flag_outlined, color: Colors.orange),
+                      title: Text(trx('Report', 'রিপোর্ট করুন'), style: const TextStyle(fontWeight: FontWeight.w500)),
+                      onTap: () => reportContent(context, chatId: widget.chatId, reportedUid: widget.receiverId),
                     ),
                     const Divider(height: 1),
                     ListTile(

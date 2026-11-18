@@ -139,6 +139,13 @@ service cloud.firestore {
       }
     }
 
+    // Study Chat রিপোর্ট: নিজের নামে নতুন রিপোর্ট লেখা যাবে; পড়া/বদলানো শুধু Firebase console থেকে (মালিক)
+    match /reports/{reportId} {
+      allow create: if isAuthenticated()
+                    && request.resource.data.reporterId == request.auth.uid;
+      allow read, update, delete: if false;
+    }
+
     // অ্যাপ কনফিগারেশন (লগইন না থাকলেও রিড করা যাবে, রাইট সম্পূর্ণ বন্ধ)
     match /app_config/{configId} {
       allow read: if true;

@@ -8,7 +8,8 @@ import 'chat_screen.dart';
 import 'bot_chat_screen.dart';
 import 'user_profile_cache.dart';
 import 'widgets/avatar_image.dart';
-import 'language_manager.dart' show trx;
+import 'language_manager.dart' show trx, LanguageManager;
+import 'study_chat/chat_core.dart';
 
 class ConversationsScreen extends StatefulWidget {
   final bool isEmbedded;
@@ -21,6 +22,82 @@ class ConversationsScreen extends StatefulWidget {
 class _ConversationsScreenState extends State<ConversationsScreen> {
   late Stream<List<dynamic>> _combinedStream;
   final User? currentUser = FirebaseAuth.instance.currentUser;
+  bool _showArchived = false;
+  final Set<String> _deliveredMarked = {}; // একই মেসেজের জন্য বারবার "পৌঁছেছে" না লেখা
+
+  /// আর্কাইভ করা কিন্তু তার পরে নতুন মেসেজ আসেনি (নতুন মেসেজ এলে নিজে থেকেই তালিকায় ফেরে)
+  bool _isArchived(Map<String, dynamic> d) {
+    final at = ((d['archivedBy'] as Map?)?[currentUser!.uid] as Timestamp?)?.toDate();
+    if (at == null) return false;
+    final last = (d['lastMessageTimestamp'] as Timestamp?)?.toDate();
+    return last == null || !last.isAfter(at);
+  }
+
+  /// তালিকা দেখা মানে নতুন মেসেজ ফোনে পৌঁছেছে
+  void _markDelivered(String chatId, Map<String, dynamic> d) {
+    final last = (d['lastMessageTimestamp'] as Timestamp?)?.toDate();
+    if (last == null || d['lastSenderId'] == currentUser!.uid) return;
+    final mine = ((d['lastDelivered'] as Map?)?[currentUser!.uid] as Timestamp?)?.toDate();
+    if (mine != null && !mine.isBefore(last)) return;
+    final key = '$chatId@${last.millisecondsSinceEpoch}';
+    if (_deliveredMarked.add(key)) ChatCore.markDelivered(chatId);
+  }
+
+  Future<void> _chatMenu(String chatId, Map<String, dynamic> d) async {
+    final uid = currentUser!.uid;
+    final pinned = (d['pinnedBy'] as Map?)?[uid] == true;
+    final archived = _isArchived(d);
+    final muted = (d['notifMutedBy'] as Map?)?[uid] == true;
+    final unread = ((d['unreadCount'] as Map?)?[uid] as num?) ?? 0;
+    final ref = ChatCore.chatRef(chatId);
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            leading: Icon(pinned ? Icons.push_pin_outlined : Icons.push_pin_rounded),
+            title: Text(pinned ? trx('Unpin', 'পিন সরান') : trx('Pin to top', 'উপরে পিন করুন')),
+            onTap: () => Navigator.pop(ctx, 'pin'),
+          ),
+          ListTile(
+            leading: Icon(archived ? Icons.unarchive_outlined : Icons.archive_outlined),
+            title: Text(archived ? trx('Unarchive', 'আর্কাইভ থেকে বের করুন') : trx('Archive', 'আর্কাইভ করুন')),
+            subtitle: archived ? null : Text(trx('Comes back when a new message arrives', 'নতুন মেসেজ এলে আবার তালিকায় আসবে')),
+            onTap: () => Navigator.pop(ctx, 'archive'),
+          ),
+          ListTile(
+            leading: Icon(muted ? Icons.notifications_active_outlined : Icons.notifications_off_outlined),
+            title: Text(muted ? trx('Turn notifications on', 'নোটিফিকেশন চালু করুন') : trx('Mute notifications', 'নোটিফিকেশন বন্ধ করুন')),
+            onTap: () => Navigator.pop(ctx, 'mute'),
+          ),
+          if (unread > 0)
+            ListTile(
+              leading: const Icon(Icons.mark_chat_read_outlined),
+              title: Text(trx('Mark as read', 'পড়া হয়েছে চিহ্ন দিন')),
+              onTap: () => Navigator.pop(ctx, 'read'),
+            ),
+        ]),
+      ),
+    );
+    switch (choice) {
+      case 'pin':
+        await _togglePinChat(chatId, pinned);
+      case 'archive':
+        await ref.update({'archivedBy.$uid': archived ? FieldValue.delete() : Timestamp.now()});
+        if (!archived && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(trx('Chat archived', 'চ্যাট আর্কাইভ হলো')),
+            persist: false,
+            action: SnackBarAction(label: trx('Undo', 'ফেরত'), onPressed: () => ref.update({'archivedBy.$uid': FieldValue.delete()})),
+          ));
+        }
+      case 'mute':
+        await ref.update({'notifMutedBy.$uid': muted ? FieldValue.delete() : true});
+      case 'read':
+        await ChatCore.markRead(chatId);
+    }
+  }
 
   // Helper to create a consistent one-on-one chat ID
   String _getOneOnOneChatId(String userId1, String userId2) {
@@ -193,7 +270,13 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
-          final items = snapshot.hasData ? List.from(snapshot.data!) : [];
+          final all = snapshot.hasData ? List.from(snapshot.data!) : [];
+          for (final it in all) {
+            if (it.reference.path.startsWith('chats/')) _markDelivered(it.id, it.data() as Map<String, dynamic>);
+          }
+          bool archivedItem(dynamic it) => it.reference.path.startsWith('chats/') && _isArchived(it.data() as Map<String, dynamic>);
+          final archivedCount = all.where(archivedItem).length;
+          final items = all.where((it) => _showArchived ? archivedItem(it) : !archivedItem(it)).toList();
 
           // Sort items: Pinned > Unread > Recent Chats > Friends without chats
           items.sort((a, b) {
@@ -224,13 +307,23 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
             return 0; // Both are friends without chats
           });
 
+          final head = <Widget>[
+            if (!_showArchived) _buildBotTile(context),
+            if (archivedCount > 0 || _showArchived)
+              ListTile(
+                dense: true,
+                leading: Icon(_showArchived ? Icons.arrow_back_rounded : Icons.archive_outlined),
+                title: Text(_showArchived
+                    ? trx('Back to chats', 'সব চ্যাটে ফিরুন')
+                    : trx('Archived chats ($archivedCount)', 'আর্কাইভ করা চ্যাট (${LanguageManager.toBnDigits('$archivedCount')})')),
+                onTap: () => setState(() => _showArchived = !_showArchived),
+              ),
+          ];
           return ListView.builder(
-            itemCount: items.length + 1,
+            itemCount: items.length + head.length,
             itemBuilder: (context, index) {
-              if (index == 0) {
-                return _buildBotTile(context);
-              }
-              final item = items[index - 1];
+              if (index < head.length) return head[index];
+              final item = items[index - head.length];
               final itemData = item.data() as Map<String, dynamic>;
 
               // Check if it's a chat or just a friend document
@@ -257,7 +350,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(trx('Conversations', 'চ্যাট'), style: TextStyle(fontWeight: FontWeight.bold)),
+        title: Text(trx('Study Chat', 'স্টাডি চ্যাট'), style: const TextStyle(fontWeight: FontWeight.bold)),
       ),
       body: bodyContent,
     );
@@ -283,7 +376,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
     final bool isUnread = unreadCount > 0;
 
     return ListTile(
-      onLongPress: () => _togglePinChat(chatId, isPinned),
+      onLongPress: () => _chatMenu(chatId, chatData),
       leading: CircleAvatar(
         backgroundImage: groupPhotoUrl != null ? CachedNetworkImageProvider(groupPhotoUrl) : null,
         child: groupPhotoUrl == null ? const Icon(Icons.groups_rounded) : null,
@@ -364,7 +457,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
         final statusColor = _getStatusColor(userData);
 
         return ListTile(
-          onLongPress: () => _togglePinChat(chatId, isPinned),
+          onLongPress: () => _chatMenu(chatId, chatData),
           leading: Stack(
             children: [
               Builder(builder: (_) {

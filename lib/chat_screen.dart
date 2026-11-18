@@ -12,10 +12,15 @@ import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 import 'group_details_screen.dart';
 import 'chat_profile_screen.dart';
 import 'language_manager.dart';
 import 'chat_theme_manager.dart';
+import 'study_chat/chat_core.dart';
+import 'study_chat/chat_pages.dart';
+import 'study_chat/chat_widgets.dart';
+import 'user_profile_cache.dart';
 import 'widgets/avatar_image.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -62,6 +67,15 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<DocumentSnapshot>? _receiverFuture;
   bool _markingRead = false;
 
+  // Study Chat: "লিখছে…", ভয়েস মেসেজ
+  late final TypingNotifier _typing = TypingNotifier(widget.chatId);
+  Timer? _typingTick;
+  final AudioRecorder _recorder = AudioRecorder();
+  bool _recording = false;
+  DateTime? _recStart;
+  Timer? _recTimer;
+  bool _hasText = false;
+
   DocumentReference<Map<String, dynamic>> get _chatRef =>
       FirebaseFirestore.instance.collection('chats').doc(widget.chatId);
 
@@ -88,7 +102,20 @@ class _ChatScreenState extends State<ChatScreen> {
       _fetchGroupMembers();
     }
     _messageController.addListener(_onTextChanged);
+    _messageController.addListener(_onAnyText);
     _scrollController.addListener(_onScroll);
+    ChatCore.openChatId = widget.chatId;
+    ChatCore.markRead(widget.chatId);
+    // অন্য কেউ "লিখছে" কিনা — ৭ সেকেন্ড পুরনো হলে লেখাটা সরাতে মাঝে মাঝে আবার আঁকা
+    _typingTick = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (mounted && (_chatData['typing'] as Map?)?.isNotEmpty == true) setState(() {});
+    });
+  }
+
+  void _onAnyText() {
+    final has = _messageController.text.trim().isNotEmpty;
+    if (has != _hasText) setState(() => _hasText = has);
+    if (_editingMessageId == null) _typing.onText(_messageController.text);
   }
 
   Stream<QuerySnapshot> _buildMessagesStream() => _chatRef
@@ -115,9 +142,13 @@ class _ChatScreenState extends State<ChatScreen> {
     final uid = _currentUser?.uid;
     if (uid == null || _markingRead) return;
     final unread = ((d['unreadCount'] as Map?)?[uid] as num?) ?? 0;
-    if (unread <= 0) return;
+    // চ্যাট খোলা থাকা অবস্থায় নতুন মেসেজ এলে "দেখেছে" সময়ও এগিয়ে নিই
+    final last = (d['lastMessageTimestamp'] as Timestamp?)?.toDate();
+    final myRead = ((d['lastRead'] as Map?)?[uid] as Timestamp?)?.toDate();
+    final newer = last != null && d['lastSenderId'] != uid && (myRead == null || myRead.isBefore(last));
+    if (unread <= 0 && !newer) return;
     _markingRead = true;
-    _chatRef.update({'unreadCount.$uid': 0}).catchError((e) => debugPrint('mark read: $e')).whenComplete(() => _markingRead = false);
+    ChatCore.markRead(widget.chatId).whenComplete(() => _markingRead = false);
   }
 
   Future<void> _fetchGroupMembers() async {
@@ -223,6 +254,11 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    if (ChatCore.openChatId == widget.chatId) ChatCore.openChatId = null;
+    _typing.clear();
+    _typingTick?.cancel();
+    _recTimer?.cancel();
+    _recorder.dispose();
     _chatSub?.cancel();
     _scrollController.removeListener(_onScroll);
     _messageController.dispose();
@@ -263,57 +299,91 @@ class _ChatScreenState extends State<ChatScreen> {
     required String type,
     String? fileName,
     int? fileSize,
+    Map<String, dynamic> extra = const {},
   }) async {
     if (_currentUser == null) return;
-
-    final chatRef = FirebaseFirestore.instance.collection('chats').doc(widget.chatId);
-
-    final replyData = <String, dynamic>{};
+    final fields = <String, dynamic>{
+      if (fileName != null) 'fileName': fileName,
+      if (fileSize != null) 'fileSize': fileSize,
+      ...extra,
+    };
     if (_replyingToMessage != null) {
-      replyData['replyToId'] = _replyingToMessage!['id'];
-      replyData['replyToSenderName'] = _replyingToMessage!['senderName'];
-      replyData['replyToContent'] = _replyingToMessage!['content'];
-      replyData['replyToType'] = _replyingToMessage!['type'];
+      fields['replyToId'] = _replyingToMessage!['id'];
+      fields['replyToSenderName'] = _replyingToMessage!['senderName'];
+      fields['replyToContent'] = _replyingToMessage!['content'];
+      fields['replyToType'] = _replyingToMessage!['type'];
     }
+    if (mounted) setState(() => _replyingToMessage = null);
+    _typing.clear();
+    // মেসেজ লেখা + শেষ মেসেজ + অন্যদের না-পড়া সংখ্যা + নিজের "দেখেছি" এক জায়গায়
+    await ChatCore.send(widget.chatId, type: type, content: content, fields: fields);
+  }
 
-    // সার্ভারের উত্তরের জন্য বসে না থেকে সাথে সাথে পরের কাজ (Firestore লেখাগুলো ক্রমেই পাঠায়)
-    final writes = <Future>[];
-    writes.add(chatRef.collection('messages').add({
-      'senderId': _currentUser.uid,
-      'senderName': _currentUser.displayName ?? 'User',
-      'content': content,
-      'type': type,
-      'fileName': fileName,
-      'fileSize': fileSize,
-      'timestamp': FieldValue.serverTimestamp(),
-      ...replyData,
-    }));
-
-    if (mounted) {
-      setState(() {
-        _replyingToMessage = null;
-      });
-    }
-
-    // Update last message and unread counts for all participants
-    var participants = List<String>.from(_chatData['participants'] ?? []);
-    if (participants.isEmpty) {
-      final chatDoc = await chatRef.get();
-      participants = List<String>.from(chatDoc.data()?['participants'] ?? []);
-    }
-    final unreadUpdates = <String, dynamic>{};
-    for (var pId in participants) {
-      if (pId != _currentUser.uid) {
-        unreadUpdates['unreadCount.$pId'] = FieldValue.increment(1);
+  // ---------------- ভয়েস মেসেজ ----------------
+  Future<void> _startRecording() async {
+    try {
+      if (!await _recorder.hasPermission()) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(trx('Microphone permission is needed for voice messages.', 'ভয়েস মেসেজের জন্য মাইকের অনুমতি লাগবে।'))));
+        }
+        return;
       }
+      final dir = await getTemporaryDirectory();
+      final path = '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      await _recorder.start(const RecordConfig(encoder: AudioEncoder.aacLc, bitRate: 64000, sampleRate: 22050), path: path);
+      HapticFeedback.mediumImpact();
+      setState(() {
+        _recording = true;
+        _recStart = DateTime.now();
+      });
+      _recTimer?.cancel();
+      _recTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+        if (!mounted) return;
+        setState(() {});
+        // ৫ মিনিটের বেশি হলে নিজে থেকেই পাঠিয়ে দেয়
+        if (_recStart != null && DateTime.now().difference(_recStart!).inMinutes >= 5) _stopRecording(send: true);
+      });
+    } catch (e) {
+      debugPrint('record start: $e');
     }
+  }
 
-    writes.add(chatRef.update({
-      'lastMessage': type == 'image' ? '📷 Photo' : (type == 'file' ? '📄 File' : content),
-      'lastMessageTimestamp': FieldValue.serverTimestamp(),
-      ...unreadUpdates,
-    }));
-    await Future.wait(writes);
+  Future<void> _stopRecording({required bool send}) async {
+    _recTimer?.cancel();
+    final started = _recStart;
+    String? path;
+    try {
+      path = await _recorder.stop();
+    } catch (_) {}
+    if (mounted) setState(() => _recording = false);
+    if (!send || path == null || started == null) return;
+    final ms = DateTime.now().difference(started).inMilliseconds;
+    if (ms < 800) return; // খুব ছোট — ভুল চাপ
+    setState(() => _isUploading = true);
+    try {
+      final ref = FirebaseStorage.instance.ref().child('chat_media').child(widget.chatId).child('${DateTime.now().millisecondsSinceEpoch}_voice.m4a');
+      final snap = await ref.putFile(File(path), SettableMetadata(contentType: 'audio/mp4'));
+      final url = await snap.ref.getDownloadURL();
+      await _addMessageToFirestore(content: url, type: 'audio', extra: {'durationMs': ms});
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(trx('Could not send the voice message: $e', 'ভয়েস মেসেজ পাঠানো যায়নি: $e'))));
+      }
+    } finally {
+      if (mounted) setState(() => _isUploading = false);
+    }
+  }
+
+  Future<void> _sendSticker() async {
+    final s = await pickSticker(context);
+    if (s != null) await _addMessageToFirestore(content: s, type: 'sticker');
+  }
+
+  Future<void> _sendPoll() async {
+    final p = await createPoll(context);
+    if (p == null) return;
+    await _addMessageToFirestore(content: p['question'] as String, type: 'poll', extra: {'poll': p, 'votes': <String, int>{}});
   }
 
   Future<void> _pickAndUploadFile({bool pickImage = true, ImageSource source = ImageSource.gallery}) async {
@@ -428,6 +498,18 @@ class _ChatScreenState extends State<ChatScreen> {
                 ? _buildGroupAppBarTitle(context)
                 : _buildOneOnOneAppBarTitle(context, chatTitle),
             actions: [ // Actions
+              IconButton(
+                tooltip: trx('Search in chat', 'চ্যাটে খুঁজুন'),
+                icon: const Icon(Icons.search_rounded),
+                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatSearchScreen(chatId: widget.chatId))),
+              ),
+              if (!widget.isGroupChat)
+                IconButton(
+                  tooltip: trx('Media & files', 'ছবি ও ফাইল'),
+                  icon: const Icon(Icons.perm_media_outlined),
+                  onPressed: () => Navigator.push(
+                      context, MaterialPageRoute(builder: (_) => ChatMediaScreen(chatId: widget.chatId, title: widget.chatName))),
+                ),
               if (widget.isGroupChat)
                 IconButton(
                   icon: const Icon(Icons.more_vert),
@@ -491,32 +573,45 @@ class _ChatScreenState extends State<ChatScreen> {
                             return _SystemMessageBubble(message: data['content'] ?? '');
                           }
 
-                          final receiverUnread = (!widget.isGroupChat && widget.receiverId != null)
-                              ? (chatData['unreadCount']?[widget.receiverId] ?? 0)
-                              : 0;
-                          final bool showSeenIndicator = index == 0 && isMe && (receiverUnread == 0);
+                          // গ্রুপে "কে কে দেখেছে" শুধু আমার সবচেয়ে নতুন মেসেজে
+                          final bool showSeenIndicator = index == 0 && isMe;
 
-                          return _MessageBubble(
-                            data: data,
+                          void reply(Map<String, dynamic> msg) {
+                            setState(() {
+                              _replyingToMessage = msg;
+                              _editingMessageId = null;
+                            });
+                          }
+
+                          final replyMsg = {
+                            'id': message.id,
+                            'senderName': data['senderName'] ?? 'User',
+                            'content': data['content'] ?? '',
+                            'type': data['type'] ?? 'text',
+                          };
+
+                          return SwipeToReply(
                             isMe: isMe,
-                            isGroupChat: widget.isGroupChat,
-                            themeName: themeName,
-                            messageId: message.id,
-                            chatId: widget.chatId,
-                            showSeenIndicator: showSeenIndicator,
-                            onReply: (msg) {
-                              setState(() {
-                                _replyingToMessage = msg;
-                                _editingMessageId = null;
-                              });
-                            },
-                            onEdit: (msgId, content) {
-                              _messageController.text = content;
-                              setState(() {
-                                _editingMessageId = msgId;
-                                _replyingToMessage = null;
-                              });
-                            },
+                            onReply: () => data['isDeleted'] == true ? null : reply(replyMsg),
+                            child: _MessageBubble(
+                              data: data,
+                              isMe: isMe,
+                              isGroupChat: widget.isGroupChat,
+                              themeName: themeName,
+                              messageId: message.id,
+                              chatId: widget.chatId,
+                              showSeenIndicator: showSeenIndicator,
+                              chatData: chatData,
+                              receiverId: widget.receiverId,
+                              onReply: reply,
+                              onEdit: (msgId, content) {
+                                _messageController.text = content;
+                                setState(() {
+                                  _editingMessageId = msgId;
+                                  _replyingToMessage = null;
+                                });
+                              },
+                            ),
                           );
                         },
                       );
@@ -655,12 +750,35 @@ class _ChatScreenState extends State<ChatScreen> {
                 ],
               ),
               const SizedBox(width: 12),
-              Text(displayName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(displayName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+                    if (_typingLabel() != null)
+                      Text(_typingLabel()!, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.primary, fontStyle: FontStyle.italic))
+                    else if (statusColor == Colors.green)
+                      Text(trx('Active now', 'এখন সক্রিয়'), style: const TextStyle(fontSize: 12, color: Colors.green)),
+                  ],
+                ),
+              ),
             ],
           ),
         );
       }
     );
+  }
+
+  /// "লিখছে…" (১-১) বা "রাকিব লিখছে…" (গ্রুপ)
+  String? _typingLabel() {
+    final me = _currentUser?.uid ?? '';
+    final who = ChatCore.typingUids(_chatData, me);
+    if (who.isEmpty) return null;
+    if (!widget.isGroupChat) return trx('typing…', 'লিখছে…');
+    final names = who.map((u) => (UserProfileCache.peek(u)?['displayName'] ?? _groupMembers.firstWhere((m) => m['uid'] == u, orElse: () => {'name': ''})['name']).toString()).where((n) => n.isNotEmpty).toList();
+    if (names.isEmpty) return trx('someone is typing…', 'কেউ লিখছে…');
+    return trx('${names.first} is typing…', '${names.first} লিখছে…');
   }
 
   // AppBar for Group Chat
@@ -689,12 +807,17 @@ class _ChatScreenState extends State<ChatScreen> {
                 child: groupPhotoUrl == null ? const Icon(Icons.groups_rounded, size: 20) : null,
               ),
               const SizedBox(width: 12),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(widget.chatName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
-                  Text(trx('Tap for group info', 'গ্রুপের তথ্য দেখতে চাপুন'), style: const TextStyle(fontSize: 12, color: Colors.grey)),
-                ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(widget.chatName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+                    _typingLabel() != null
+                        ? Text(_typingLabel()!, maxLines: 1, overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.primary, fontStyle: FontStyle.italic))
+                        : Text(trx('Tap for group info', 'গ্রুপের তথ্য দেখতে চাপুন'), style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                  ],
+                ),
               ),
             ],
           ),
@@ -765,10 +888,8 @@ class _ChatScreenState extends State<ChatScreen> {
     final replyType = _replyingToMessage!['type'] ?? 'text';
 
     String displayContent = replyContent;
-    if (replyType == 'image') {
-      displayContent = '📷 Photo';
-    } else if (replyType == 'file') {
-      displayContent = '📄 File';
+    if (replyType != 'text') {
+      displayContent = ChatCore.preview(replyType, replyContent);
     }
 
     return Container(
@@ -855,42 +976,80 @@ class _ChatScreenState extends State<ChatScreen> {
         ],
       ),
       child: SafeArea(
-        child: Row(
-          children: [
-            // Attachment Button
-            IconButton(
-              icon: const Icon(Icons.attach_file_rounded),
-              onPressed: _showAttachmentMenu,
-              color: theme.colorScheme.primary,
-            ),
-            Expanded(
-              child: TextField(
-                controller: _messageController,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: InputDecoration(
-                  hintText: 'Type a message...',
-                  filled: true,
-                  fillColor: theme.colorScheme.surface,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(24.0),
-                    borderSide: BorderSide.none,
+        child: _recording
+            ? Row(
+                children: [
+                  IconButton(
+                    tooltip: trx('Cancel', 'বাতিল'),
+                    icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
+                    onPressed: () => _stopRecording(send: false),
                   ),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16.0),
-                ),
-                onSubmitted: (_) => _sendMessage(),
+                  const Icon(Icons.fiber_manual_record_rounded, color: Colors.redAccent, size: 14),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      () {
+                        final d = DateTime.now().difference(_recStart ?? DateTime.now());
+                        final t = '${d.inMinutes}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
+                        return trx('Recording… $t', 'রেকর্ড হচ্ছে… ${LanguageManager().isBengali ? LanguageManager.toBnDigits(t) : t}');
+                      }(),
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  FloatingActionButton(
+                    onPressed: () => _stopRecording(send: true),
+                    mini: true,
+                    elevation: 2,
+                    backgroundColor: theme.colorScheme.primary,
+                    child: const Icon(Icons.send_rounded, color: Colors.white, size: 20),
+                  ),
+                ],
+              )
+            : Row(
+                children: [
+                  // Attachment Button
+                  IconButton(
+                    icon: const Icon(Icons.add_circle_outline_rounded),
+                    tooltip: trx('Photo, file, poll…', 'ছবি, ফাইল, ভোট…'),
+                    onPressed: _showAttachmentMenu,
+                    color: theme.colorScheme.primary,
+                  ),
+                  Expanded(
+                    child: TextField(
+                      controller: _messageController,
+                      textCapitalization: TextCapitalization.sentences,
+                      minLines: 1,
+                      maxLines: 5,
+                      decoration: InputDecoration(
+                        hintText: trx('Type a message…', 'মেসেজ লিখুন…'),
+                        filled: true,
+                        fillColor: theme.colorScheme.surface,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(24.0),
+                          borderSide: BorderSide.none,
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 10),
+                        suffixIcon: IconButton(
+                          tooltip: trx('Stickers', 'স্টিকার'),
+                          icon: const Icon(Icons.emoji_emotions_outlined),
+                          onPressed: _sendSticker,
+                        ),
+                      ),
+                      onSubmitted: (_) => _sendMessage(),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  // লেখা থাকলে পাঠাও, না থাকলে ভয়েস মেসেজ
+                  FloatingActionButton(
+                    onPressed: (_hasText || _editingMessageId != null) ? _sendMessage : _startRecording,
+                    mini: true,
+                    elevation: 2,
+                    backgroundColor: theme.colorScheme.primary,
+                    tooltip: (_hasText || _editingMessageId != null) ? trx('Send', 'পাঠান') : trx('Voice message', 'ভয়েস মেসেজ'),
+                    child: Icon((_hasText || _editingMessageId != null) ? Icons.send_rounded : Icons.mic_rounded, color: Colors.white, size: 20),
+                  ),
+                ],
               ),
-            ),
-            const SizedBox(width: 8),
-            // Send Button
-            FloatingActionButton(
-              onPressed: _sendMessage,
-              mini: true,
-              elevation: 2,
-              backgroundColor: theme.colorScheme.primary,
-              child: const Icon(Icons.send_rounded, color: Colors.white, size: 20),
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -926,6 +1085,22 @@ class _ChatScreenState extends State<ChatScreen> {
                   _pickAndUploadFile(pickImage: false);
                 },
               ),
+              ListTile(
+                leading: const Icon(Icons.poll_outlined),
+                title: Text(trx('Poll', 'ভোট (Poll)')),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  _sendPoll();
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.emoji_emotions_outlined),
+                title: Text(trx('Sticker', 'স্টিকার')),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  _sendSticker();
+                },
+              ),
             ],
           ),
         );
@@ -944,6 +1119,8 @@ class _MessageBubble extends StatelessWidget {
   final String messageId;
   final String chatId;
   final bool showSeenIndicator;
+  final Map<String, dynamic> chatData;
+  final String? receiverId;
   final Function(Map<String, dynamic> msg)? onReply;
   final Function(String msgId, String content)? onEdit;
 
@@ -955,6 +1132,8 @@ class _MessageBubble extends StatelessWidget {
     required this.messageId,
     required this.chatId,
     required this.showSeenIndicator,
+    required this.chatData,
+    this.receiverId,
     this.onReply,
     this.onEdit,
   });
@@ -1067,6 +1246,7 @@ class _MessageBubble extends StatelessWidget {
                     }
                   },
                 ),
+                if ((data['type'] ?? 'text') == 'text')
                 ListTile(
                   leading: const Icon(Icons.copy_rounded),
                   title: Text('Copy Text'.tr()),
@@ -1078,6 +1258,33 @@ class _MessageBubble extends StatelessWidget {
                     );
                   },
                 ),
+                ListTile(
+                  leading: const Icon(Icons.shortcut_rounded),
+                  title: Text(trx('Forward', 'ফরোয়ার্ড')),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => ForwardScreen(message: data, fromChatId: chatId)));
+                  },
+                ),
+                if (isMe && isGroupChat)
+                  ListTile(
+                    leading: const Icon(Icons.done_all_rounded),
+                    title: Text(trx('Seen by', 'কে কে দেখেছে')),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _showSeenBy(context);
+                    },
+                  ),
+                if (!isMe)
+                  ListTile(
+                    leading: const Icon(Icons.flag_outlined, color: Colors.orange),
+                    title: Text(trx('Report', 'রিপোর্ট করুন')),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      reportContent(context,
+                          chatId: chatId, messageId: messageId, reportedUid: data['senderId'] as String?, text: data['content']?.toString());
+                    },
+                  ),
                 if (isMe && data['type'] == 'text')
                   ListTile(
                     leading: const Icon(Icons.edit_rounded),
@@ -1135,6 +1342,40 @@ class _MessageBubble extends StatelessWidget {
     );
   }
 
+  DateTime? get _sentAt => (data['timestamp'] as Timestamp?)?.toDate();
+
+  /// গ্রুপে আমার মেসেজ কারা দেখেছে
+  Future<void> _showSeenBy(BuildContext context) async {
+    final ids = ChatCore.seenBy(_sentAt, chatData, data['senderId'] as String? ?? '');
+    final names = <String>[];
+    for (final id in ids) {
+      names.add(((await UserProfileCache.get(id))['displayName'] ?? 'Study Buddy').toString());
+    }
+    if (!context.mounted) return;
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (_) => SafeArea(
+        child: names.isEmpty
+            ? Padding(padding: const EdgeInsets.all(24), child: Text(trx('No one has seen it yet.', 'এখনো কেউ দেখেনি।')))
+            : ListView(shrinkWrap: true, children: [
+                for (final n in names) ListTile(leading: const Icon(Icons.done_all_rounded, color: Colors.blue), title: Text(n)),
+              ]),
+      ),
+    );
+  }
+
+  /// আমার মেসেজের নিচে ✓ / ✓✓ / নীল ✓✓ (১-১ চ্যাট)
+  Widget? _ticks(Color textColor) {
+    if (!isMe || isGroupChat || receiverId == null || data['isDeleted'] == true) return null;
+    final st = ChatCore.statusFor(_sentAt, chatData, receiverId!);
+    return Icon(
+      st == 0 ? Icons.done_rounded : Icons.done_all_rounded,
+      size: 14,
+      color: st == 2 ? (themeName == 'default' ? Colors.lightBlueAccent : Colors.white) : textColor.withValues(alpha: 0.7),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context); // Theme
@@ -1151,6 +1392,9 @@ class _MessageBubble extends StatelessWidget {
 
     final timestamp = (data['timestamp'] as Timestamp?)?.toDate();
     final timeString = timestamp != null ? DateFormat('h:mm a').format(timestamp) : '';
+
+    // স্টিকারের নিচে বাবল নেই, তাই সময়/ফরোয়ার্ড লেখা সাধারণ রঙে
+    final metaColor = (data['type'] == 'sticker' && data['isDeleted'] != true ? theme.colorScheme.onSurface : textColor).withValues(alpha: 0.7);
 
     final reactionsMap = Map<String, dynamic>.from(data['reactions'] ?? {});
     final List<String> uniqueEmojis = [];
@@ -1183,9 +1427,11 @@ class _MessageBubble extends StatelessWidget {
               GestureDetector(
                 onLongPress: () => _showMessageOptions(context),
                 child: Container(
-                  constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.7),
-                  padding: const EdgeInsets.all(12.0),
-                  decoration: BoxDecoration(
+                  constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.75),
+                  padding: data['type'] == 'sticker' ? const EdgeInsets.all(2) : const EdgeInsets.all(12.0),
+                  decoration: data['type'] == 'sticker' && data['isDeleted'] != true
+                      ? null
+                      : BoxDecoration(
                     color: color,
                     border: (isMe || themeName != 'default') ? null : Border.all(color: theme.dividerColor.withValues(alpha: 0.5)),
                     borderRadius: BorderRadius.only(
@@ -1198,6 +1444,14 @@ class _MessageBubble extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      if (data['forwarded'] == true && data['isDeleted'] != true) ...[
+                        Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(Icons.shortcut_rounded, size: 12, color: metaColor),
+                          const SizedBox(width: 3),
+                          Text(trx('Forwarded', 'ফরোয়ার্ড করা'), style: TextStyle(fontSize: 10, fontStyle: FontStyle.italic, color: metaColor)),
+                        ]),
+                        const SizedBox(height: 4),
+                      ],
                       if (data['replyToId'] != null) ...[
                         _buildReplyQuote(context, textColor),
                         const SizedBox(height: 6),
@@ -1209,8 +1463,9 @@ class _MessageBubble extends StatelessWidget {
                         children: [
                           Text(
                             timeString,
-                            style: TextStyle(fontSize: 10, color: textColor.withValues(alpha: 0.7)),
+                            style: TextStyle(fontSize: 10, color: metaColor),
                           ),
+                          if (_ticks(textColor) != null) ...[const SizedBox(width: 4), _ticks(textColor)!],
                           if (data['isEdited'] == true && data['isDeleted'] != true) ...[
                             const SizedBox(width: 4),
                             Text(
@@ -1270,18 +1525,21 @@ class _MessageBubble extends StatelessWidget {
                 ),
             ],
           ),
-          if (showSeenIndicator)
-            Padding(
-              padding: const EdgeInsets.only(top: 4.0, right: 4.0),
-              child: Text(
-                'Seen'.tr(),
-                style: TextStyle(
-                  fontSize: 10,
-                  color: theme.colorScheme.primary,
-                  fontWeight: FontWeight.bold,
+          if (showSeenIndicator && isGroupChat && data['isDeleted'] != true)
+            Builder(builder: (context) {
+              final n = ChatCore.seenBy(_sentAt, chatData, data['senderId'] as String? ?? '').length;
+              if (n == 0) return const SizedBox.shrink();
+              return InkWell(
+                onTap: () => _showSeenBy(context),
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 6.0, right: 4.0),
+                  child: Text(
+                    trx('Seen by $n', '${LanguageManager.toBnDigits('$n')} জন দেখেছে'),
+                    style: TextStyle(fontSize: 10, color: theme.colorScheme.primary, fontWeight: FontWeight.bold),
+                  ),
                 ),
-              ),
-            ),
+              );
+            }),
         ],
       ),
     );
@@ -1320,6 +1578,12 @@ class _MessageBubble extends StatelessWidget {
             ),
           ),
         );
+      case 'audio':
+        return AudioMessage(url: content, durationMs: (data['durationMs'] as num?)?.toInt() ?? 0, color: textColor);
+      case 'sticker':
+        return StickerView(sticker: content);
+      case 'poll':
+        return PollMessage(data: data, chatId: chatId, messageId: messageId, textColor: textColor);
       case 'file':
         return _FileMessage(
           url: content,
@@ -1334,6 +1598,18 @@ class _MessageBubble extends StatelessWidget {
   }
 
   Widget _buildHighlightedText(BuildContext context, String text, Color textColor) {
+    final link = urlRegex.firstMatch(text);
+    if (link != null) {
+      final style = TextStyle(color: textColor, fontSize: 15);
+      final linkStyle = style.copyWith(decoration: TextDecoration.underline, fontWeight: FontWeight.w600);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          RichText(text: TextSpan(children: linkifySpans(text, style, linkStyle))),
+          LinkPreview(url: link.group(0)!, textColor: textColor),
+        ],
+      );
+    }
     if (!text.contains('@')) {
       return Text(text, style: TextStyle(color: textColor, fontSize: 15));
     }
@@ -1392,10 +1668,8 @@ class _MessageBubble extends StatelessWidget {
     final replyType = data['replyToType'] ?? 'text';
 
     String displayContent = replyContent;
-    if (replyType == 'image') {
-      displayContent = '📷 Photo';
-    } else if (replyType == 'file') {
-      displayContent = '📄 File';
+    if (replyType != 'text') {
+      displayContent = ChatCore.preview(replyType, replyContent);
     }
 
     final barColor = isMe ? Colors.white.withValues(alpha: 0.6) : Theme.of(context).colorScheme.primary;

@@ -242,9 +242,16 @@ class _Revision147ScreenState extends State<Revision147Screen> with SingleTicker
                     children: [
                       Icon(Icons.calendar_month_rounded, size: 18, color: Theme.of(context).colorScheme.primary),
                       const SizedBox(width: 8),
-                      Text(
-                        DateFormat('EEEE, d MMM yyyy').format(_referenceDate),
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      // লম্বা দিনের নাম ("Wednesday") হলে জায়গা না পেলে ছোট হয়ে আঁটে, দাগ আসে না
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            DateFormat('EEEE, d MMM yyyy').format(_referenceDate),
+                            maxLines: 1,
+                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          ),
+                        ),
                       ),
                     ],
                   ),
