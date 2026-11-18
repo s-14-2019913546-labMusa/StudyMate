@@ -6,7 +6,8 @@ const admin = require("firebase-admin");
 
 admin.initializeApp();
 // একসাথে বেশি চালু না হয় — খরচের ঝুঁকি কমাতে
-setGlobalOptions({ region: "asia-south1", maxInstances: 3 });
+// Firestore ডাটাবেস asia-southeast1 (সিঙ্গাপুর)-এ, তাই ফাংশনও সেখানে
+setGlobalOptions({ region: "asia-southeast1", maxInstances: 3 });
 
 function preview(msg) {
   switch (msg.type) {
