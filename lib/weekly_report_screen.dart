@@ -161,7 +161,7 @@ class _WeeklyReportScreenState extends State<WeeklyReportScreen> {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  Text(t.days[i] == 0 ? '' : '${(t.days[i] / 60).toStringAsFixed(1)}', style: const TextStyle(fontSize: 10)),
+                  Text(t.days[i] == 0 ? '' : (t.days[i] / 60).toStringAsFixed(1), style: const TextStyle(fontSize: 10)),
                   const SizedBox(height: 2),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,

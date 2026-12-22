@@ -6,9 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:audioplayers/audioplayers.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:file_picker/file_picker.dart' as fp;
-import 'package:url_launcher/url_launcher.dart';
 import 'islamic_service.dart';
 import 'islamic_daily_service.dart';
 import 'local_notification_service.dart';
@@ -2162,7 +2159,6 @@ class _IslamicLifeScreenState extends State<IslamicLifeScreen> {
     const goldAccent = Color(0xFFE5B842);
     const cardBg = Color(0xFF162D24);
 
-    print('TodayDeeds: ${_todayDeeds?.hijriDeeds}');
     if (_todayDeeds == null) {
        return const SizedBox();
     }
@@ -2175,7 +2171,7 @@ class _IslamicLifeScreenState extends State<IslamicLifeScreen> {
        return const SizedBox(); // Nothing to show
     }
 
-    Widget _buildDeedItem(String text, {bool isWarning = false}) {
+    Widget buildDeedItem(String text, {bool isWarning = false}) {
       if (text.isEmpty) return const SizedBox();
       final lines = text.split('\n').where((l) => l.trim().isNotEmpty).toList();
       return Column(
@@ -2284,9 +2280,9 @@ class _IslamicLifeScreenState extends State<IslamicLifeScreen> {
               style: const TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold, fontSize: 15),
             ),
             const SizedBox(height: 8),
-            _buildDeedItem(_todayDeeds!.weeklyDeeds!['deeds'] ?? ''),
+            buildDeedItem(_todayDeeds!.weeklyDeeds!['deeds'] ?? ''),
             if (_todayDeeds!.weeklyDeeds!['warning']?.isNotEmpty ?? false)
-               _buildDeedItem(_todayDeeds!.weeklyDeeds!['warning'], isWarning: true),
+               buildDeedItem(_todayDeeds!.weeklyDeeds!['warning'], isWarning: true),
             const SizedBox(height: 14),
           ],
           
@@ -2296,10 +2292,10 @@ class _IslamicLifeScreenState extends State<IslamicLifeScreen> {
               style: const TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold, fontSize: 15),
             ),
             const SizedBox(height: 8),
-            _buildDeedItem(_todayDeeds!.hijriDeeds!['regular'] ?? ''),
-            _buildDeedItem(_todayDeeds!.hijriDeeds!['special'] ?? ''),
+            buildDeedItem(_todayDeeds!.hijriDeeds!['regular'] ?? ''),
+            buildDeedItem(_todayDeeds!.hijriDeeds!['special'] ?? ''),
             if (_todayDeeds!.hijriDeeds!['warning']?.isNotEmpty ?? false)
-               _buildDeedItem(_todayDeeds!.hijriDeeds!['warning'], isWarning: true),
+               buildDeedItem(_todayDeeds!.hijriDeeds!['warning'], isWarning: true),
           ],
         ],
       ),

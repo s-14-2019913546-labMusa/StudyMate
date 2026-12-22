@@ -542,7 +542,7 @@ class _ToolsScreenState extends State<ToolsScreen> {
                   ),
             ),
           ),
-          if (trailing != null) trailing,
+          ?trailing,
         ],
       ),
     );

@@ -308,8 +308,8 @@ class _ChatScreenState extends State<ChatScreen> {
   }) async {
     if (_currentUser == null) return;
     final fields = <String, dynamic>{
-      if (fileName != null) 'fileName': fileName,
-      if (fileSize != null) 'fileSize': fileSize,
+      'fileName': ?fileName,
+      'fileSize': ?fileSize,
       ...extra,
     };
     if (_replyingToMessage != null) {

@@ -1806,10 +1806,11 @@ class _DashboardScreenState extends State<DashboardScreen>
       taskDate: DateTime.now(),
     );
 
-    if (mounted)
+    if (mounted) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('Task Added Successfully!'.tr())));
+    }
   }
 
   void _openFullTaskForm() {
@@ -1923,10 +1924,11 @@ class _DashboardScreenState extends State<DashboardScreen>
       );
     }
 
-    if (mounted)
+    if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('AI Routine Added Successfully!'.tr())),
       );
+    }
   }
 
   Future<void> _updateTaskInFirestore(Task updatedTask) async {

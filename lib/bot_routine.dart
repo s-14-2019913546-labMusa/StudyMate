@@ -90,7 +90,7 @@ extension _RoutineBot on _BotChatScreenState {
     List<Task> matches;
     if (i.query.isEmpty) {
       final (cur, next) = RoutineIntentParser.currentAndNext(tasks, DateTime.now());
-      matches = [if (cur != null) cur else if (next != null) next];
+      matches = [if (cur != null) cur else ?next];
     } else {
       matches = RoutineIntentParser.findTasks(tasks, i.query);
     }

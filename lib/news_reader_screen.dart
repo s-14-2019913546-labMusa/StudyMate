@@ -36,7 +36,7 @@ class _NewsReaderScreenState extends State<NewsReaderScreen> with SingleTickerPr
     {'name': 'Daily Star', 'url': 'https://www.thedailystar.net/rss.xml'},
   ];
 
-  Map<String, List<RssFeedItem>> _topHeadlines = {};
+  final Map<String, List<RssFeedItem>> _topHeadlines = {};
   bool _isLoadingHeadlines = true;
 
   @override

@@ -2,7 +2,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -12,7 +11,7 @@ class FlutterTesseractOcr {
   static const String TESS_DATA_CONFIG = 'assets/tessdata_config.json';
   static const String TESS_DATA_PATH = 'assets/tessdata';
   static const MethodChannel _channel =
-      const MethodChannel('flutter_tesseract_ocr');
+      MethodChannel('flutter_tesseract_ocr');
 
   /// image to  text
   ///```

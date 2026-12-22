@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'language_manager.dart';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -11,8 +10,6 @@ import 'package:hijri/hijri_calendar.dart';
 import 'package:pdf/pdf.dart' hide TextDirection;
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:open_filex/open_filex.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
@@ -31,7 +28,7 @@ class _DailyDiaryScreenState extends State<DailyDiaryScreen> with SingleTickerPr
   final TextEditingController _diaryController = TextEditingController();
   final String? _uid = FirebaseAuth.instance.currentUser?.uid;
   
-  bool _isLoading = false;
+  final bool _isLoading = false;
   bool _isSaving = false;
   DateTime _selectedDate = DateTime.now();
   String? _editingDocId;
@@ -557,7 +554,7 @@ class _DailyDiaryScreenState extends State<DailyDiaryScreen> with SingleTickerPr
                   end: Alignment.topCenter,
                   colors: [
                     Colors.white,
-                    Colors.white.withOpacity(0.0),
+                    Colors.white.withValues(alpha: 0.0),
                   ],
                   stops: const [0.3, 1.0],
                 ).createShader(rect);
@@ -592,7 +589,7 @@ class _DailyDiaryScreenState extends State<DailyDiaryScreen> with SingleTickerPr
                 color: _getBackgroundColor(isDark),
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: Colors.grey.shade300),
-                boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 5)],
+                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 5)],
               ),
               child: _isLoading
                   ? const Center(child: CircularProgressIndicator())
@@ -633,7 +630,7 @@ class _DailyDiaryScreenState extends State<DailyDiaryScreen> with SingleTickerPr
                           ),
                         ),
                         // Margin line
-                        Divider(color: Colors.redAccent.withOpacity(0.5), thickness: 2, height: 2),
+                        Divider(color: Colors.redAccent.withValues(alpha: 0.5), thickness: 2, height: 2),
                         // --- MAIN WRITING AREA ---
                         Expanded(
                           child: Stack(
@@ -1021,7 +1018,7 @@ class _DailyDiaryScreenState extends State<DailyDiaryScreen> with SingleTickerPr
             border: Border.all(color: Colors.grey.shade300),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withOpacity(0.05),
+                color: Colors.black.withValues(alpha: 0.05),
                 blurRadius: 5,
               )
             ],
@@ -1045,7 +1042,7 @@ class _DailyDiaryScreenState extends State<DailyDiaryScreen> with SingleTickerPr
                               end: Alignment.topCenter,
                               colors: [
                                 Colors.white,
-                                Colors.white.withOpacity(0.0),
+                                Colors.white.withValues(alpha: 0.0),
                               ],
                               stops: const [0.3, 1.0],
                             ).createShader(rect);
@@ -1075,7 +1072,7 @@ class _DailyDiaryScreenState extends State<DailyDiaryScreen> with SingleTickerPr
                       height: 120,
                       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
                     ),
-                    Divider(color: Colors.redAccent.withOpacity(0.5), thickness: 2, height: 2),
+                    Divider(color: Colors.redAccent.withValues(alpha: 0.5), thickness: 2, height: 2),
                   ],
                   // Writing area
                   Expanded(
@@ -1214,7 +1211,7 @@ class LinedPaperPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = lineColor.withOpacity(0.5)
+      ..color = lineColor.withValues(alpha: 0.5)
       ..strokeWidth = 0.8;
       
     // Draw vertical margin line (classic school notebook style red margin on the left)

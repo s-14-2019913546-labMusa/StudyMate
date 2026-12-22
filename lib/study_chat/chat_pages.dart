@@ -178,7 +178,7 @@ class _ChatSearchScreenState extends State<ChatSearchScreen> {
           if (hits.isEmpty) return Center(child: Text(trx('Nothing found', 'কিছু পাওয়া যায়নি')));
           return ListView.separated(
             itemCount: hits.length,
-            separatorBuilder: (_, __) => const Divider(height: 1),
+            separatorBuilder: (_, _) => const Divider(height: 1),
             itemBuilder: (_, i) {
               final m = hits[i];
               final t = (m['timestamp'] as Timestamp?)?.toDate();
@@ -343,8 +343,8 @@ Future<void> reportContent(BuildContext context, {required String chatId, String
     await FirebaseFirestore.instance.collection('reports').add({
       'reporterId': u.uid,
       'chatId': chatId,
-      if (messageId != null) 'messageId': messageId,
-      if (reportedUid != null) 'reportedUid': reportedUid,
+      'messageId': ?messageId,
+      'reportedUid': ?reportedUid,
       if (text != null) 'text': text.length > 500 ? text.substring(0, 500) : text,
       'reason': reason,
       'createdAt': FieldValue.serverTimestamp(),

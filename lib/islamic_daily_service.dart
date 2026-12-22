@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:hijri/hijri_calendar.dart';
 
@@ -57,7 +58,7 @@ class IslamicDailyService {
         final String response = await rootBundle.loadString('assets/data/special_deeds.json');
         _cachedSpecialDeedsJson = json.decode(response);
       } catch (e) {
-        print('Error loading special deeds from rootBundle: $e');
+        debugPrint('Error loading special deeds from rootBundle: $e');
       }
     }
   }

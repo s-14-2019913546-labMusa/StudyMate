@@ -1,9 +1,6 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -17,42 +14,13 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:markdown/markdown.dart' as md;
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:file_picker/file_picker.dart' as fp;
-import 'package:open_filex/open_filex.dart';
-import 'package:flutter_pdfview/flutter_pdfview.dart';
-import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter_tts/flutter_tts.dart';
 
-import '../daily_routine.dart';
-import '../dashboard_screen.dart';
-import '../calendar_screen.dart';
-import '../focus_music_screen.dart';
-import '../flashcards_screen.dart';
 import '../deck_dashboard_screen.dart';
-import '../dictionary_screen.dart';
 import '../ai_service.dart';
-import '../revision_147_screen.dart';
-import '../islamic_life_screen.dart';
 import '../theme_manager.dart';
-import '../local_notification_service.dart';
-import '../study_analytics_screen.dart';
-import '../weekly_overview_screen.dart';
-import '../task_history_screen.dart';
-import '../gamification_service.dart';
 import '../language_manager.dart';
-import '../study_folder_manager_screen.dart';
-import '../special_day_countdown_screen.dart';
-import '../daily_diary_screen.dart';
-import '../bookmarks_screen.dart';
-import '../news_reader_screen.dart';
-import '../social_hub_screen.dart';
-import '../google_sheet_sync_screen.dart';
-import '../multi_sheet_manager_screen.dart';
-import '../notifications_hub_screen.dart';
-import '../widgets/sound_picker_widget.dart';
-import '../tools_screen.dart';
 import '../widgets/undo_snackbar.dart';
 import '../widgets/skeleton.dart';
 
@@ -823,7 +791,7 @@ class _QuickNotesScreenState extends State<QuickNotesScreen> {
         borderRadius: BorderRadius.circular(8),
         child: Image.network(
           basePath, width: 72, height: 72, fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) => _brokenImageBox(),
+          errorBuilder: (_, _, _) => _brokenImageBox(),
         ),
       );
     } else if (kIsWeb) {
@@ -845,7 +813,7 @@ class _QuickNotesScreenState extends State<QuickNotesScreen> {
         borderRadius: BorderRadius.circular(8),
         child: Image.file(
           File(basePath), width: 72, height: 72, fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) => _brokenImageBox(),
+          errorBuilder: (_, _, _) => _brokenImageBox(),
         ),
       );
     }
@@ -1966,7 +1934,7 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
 // ==========================================
 
 Color getAdaptiveColor(Color color, bool isDark) {
-  final int val = color.value & 0xFFFFFF;
+  final int val = color.toARGB32() & 0xFFFFFF;
   if (isDark) {
     switch (val) {
       case 0xF44336: // Colors.red
@@ -2311,7 +2279,7 @@ class RichTextEditingController extends TextEditingController {
     if (color == Colors.purple) return 'purple';
     if (color == Colors.pink) return 'pink';
     if (color == Colors.teal) return 'teal';
-    return '#${color.value.toRadixString(16).padLeft(8, '0').substring(2)}';
+    return '#${color.toARGB32().toRadixString(16).padLeft(8, '0').substring(2)}';
   }
 
   void setMarkdownText(String markdown) {
@@ -2422,12 +2390,12 @@ class RichTextEditingController extends TextEditingController {
   }
 
   void insertImage(String imagePath) {
-    final currentText = this.text;
+    final currentText = text;
     final sel = selection;
     // Always ensure there is a blank line before and after the image tag
     // so the cursor can easily land below it for continued typing.
     final String prefix = (sel.isValid && sel.start > 0 && currentText[sel.start - 1] != '\n') ? '\n' : '';
-    final imageTag = '${prefix}![Image]($imagePath?rotate=0&shadow=0&crop=1.0)\n';
+    final imageTag = '$prefix![Image]($imagePath?rotate=0&shadow=0&crop=1.0)\n';
     
     if (sel.isValid && sel.start >= 0 && sel.end <= currentText.length) {
       final newText = currentText.replaceRange(sel.start, sel.end, imageTag);
@@ -2477,10 +2445,18 @@ class RichTextEditingController extends TextEditingController {
       final int pathStart = (altEnd + 1).clamp(0, len); // ']('
       final int pathEnd   = mEnd;
 
-      for (int i = mStart;    i < altStart  && i < len; i++) charStyles[i] = const TextStyle(color: Colors.blue, fontWeight: FontWeight.bold);
-      for (int i = altStart;  i < altEnd    && i < len; i++) charStyles[i] = const TextStyle(color: Colors.blue, fontWeight: FontWeight.bold, decoration: TextDecoration.underline);
-      for (int i = altEnd;    i < pathStart && i < len; i++) charStyles[i] = const TextStyle(color: Colors.blue, fontWeight: FontWeight.bold);
-      for (int i = pathStart; i < pathEnd   && i < len; i++) charStyles[i] = const TextStyle(fontSize: 0, color: Colors.transparent);
+      for (int i = mStart;    i < altStart  && i < len; i++) {
+        charStyles[i] = const TextStyle(color: Colors.blue, fontWeight: FontWeight.bold);
+      }
+      for (int i = altStart;  i < altEnd    && i < len; i++) {
+        charStyles[i] = const TextStyle(color: Colors.blue, fontWeight: FontWeight.bold, decoration: TextDecoration.underline);
+      }
+      for (int i = altEnd;    i < pathStart && i < len; i++) {
+        charStyles[i] = const TextStyle(color: Colors.blue, fontWeight: FontWeight.bold);
+      }
+      for (int i = pathStart; i < pathEnd   && i < len; i++) {
+        charStyles[i] = const TextStyle(fontSize: 0, color: Colors.transparent);
+      }
     }
 
     // Quote/bullet paragraph formatting — with bounds guard

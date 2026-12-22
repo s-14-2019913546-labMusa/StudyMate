@@ -1,13 +1,7 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'local_notification_service.dart';
-import 'package:file_picker/file_picker.dart' as fp;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'dart:convert';
-import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
 import 'language_manager.dart';
 import 'widgets/sound_picker_widget.dart';
 import 'theme_manager.dart';
@@ -151,19 +145,22 @@ class _NotificationSettingsScreenState
       if (key == 'studyGoalReminders') _studyGoalReminders = value as bool;
       if (key == 'taskDueWarnings') _taskDueWarnings = value as bool;
       if (key == 'spacedRevisionAlerts') _spacedRevisionAlerts = value as bool;
-      if (key == 'socialHubNotifications')
+      if (key == 'socialHubNotifications') {
         _socialHubNotifications = value as bool;
+      }
       if (key == 'motivationalPush') _motivationalPush = value as bool;
 
       if (key == 'soundEnabled') _soundEnabled = value as bool;
       if (key == 'vibrationEnabled') _vibrationEnabled = value as bool;
       if (key == 'volumeLevel') _volumeLevel = value as double;
       if (key == 'selectedPushSound') _selectedPushSound = value as String;
-      if (key == 'selectedPushSoundName')
+      if (key == 'selectedPushSoundName') {
         _selectedPushSoundName = value as String;
+      }
       if (key == 'selectedAlarmSound') _selectedAlarmSound = value as String;
-      if (key == 'selectedAlarmSoundName')
+      if (key == 'selectedAlarmSoundName') {
         _selectedAlarmSoundName = value as String;
+      }
       if (key == 'alarmRepeatCount') _alarmRepeatCount = value as String;
     });
 
@@ -698,11 +695,12 @@ class _NotificationSettingsScreenState
                                   ),
                                   onChanged: _globalNotifications
                                       ? (val) {
-                                          if (val != null)
+                                          if (val != null) {
                                             _saveSettings(
                                               'alarmRepeatCount',
                                               val,
                                             );
+                                          }
                                         }
                                       : null,
                                   items: [

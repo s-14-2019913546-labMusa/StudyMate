@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'flashcard_study_screen.dart';
 import 'deck_dashboard_screen.dart';
 import 'widgets/undo_snackbar.dart';
 import 'widgets/empty_state.dart';
@@ -308,7 +307,7 @@ class _FlashcardDecksScreenState extends State<FlashcardDecksScreen> {
         
         if (front.isNotEmpty && back.isNotEmpty) {
           parsedCards.add({
-            'id': DateTime.now().millisecondsSinceEpoch.toString() + '_' + parsedCards.length.toString(),
+            'id': '${DateTime.now().millisecondsSinceEpoch}_${parsedCards.length}',
             'front': front,
             'back': back,
             'difficulty': 'medium', // Default
