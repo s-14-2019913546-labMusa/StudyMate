@@ -4,6 +4,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../app_hide_service.dart';
+
 /// Study Chat-এর ভাসমান চ্যাট কোন ধরনের হবে: 'off' | 'bubbles' | 'heads'
 /// ফোনে (SharedPreferences) রাখা হয়, আর সার্ভার জানতে users/{uid}.chatBubbleMode-এ।
 class ChatBubbleMode {
@@ -20,6 +22,20 @@ class ChatBubbleMode {
     }
   }
 
+  /// অ্যাপ লক চালু কি না। ব্যাকগ্রাউন্ডের আলাদা isolate-এও ঠিক মান পেতে ফোন থেকে নতুন করে পড়ে।
+  static Future<bool> appLockOn() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.reload();
+      return p.getBool('app_lock_enabled') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> _hidden() async =>
+      (await SharedPreferences.getInstance()).getBool(AppHide.prefKey) ?? false;
+
   static Future<void> set(String mode) async {
     if (!all.contains(mode)) return;
     final p = await SharedPreferences.getInstance();
@@ -30,10 +46,14 @@ class ChatBubbleMode {
 
   /// সার্ভারকে জানানো (লগইনের পরেও একবার ডাকা হয়, যাতে অন্য ফোনের পুরনো মান না থাকে)
   static Future<void> syncToServer([String? mode]) async {
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null) return;
-    mode ??= await get();
     try {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null) return;
+      mode ??= await get();
+      // 'off' হলে সার্ভার মেসেজের লেখাসহ নোটিফিকেশন পাঠায়, যেটা অ্যাপ লুকাতে পারে না।
+      // লক চালু থাকলে তাই 'heads' জানাই: তখন শুধু ডেটা আসে, আর কী দেখাবে তা অ্যাপ ঠিক করে।
+      // অ্যাপ লুকানো থাকলেও একই কারণে (তখন অ্যাপ লকও চালু থাকে)।
+      if (mode == 'off' && await appLockOn()) mode = 'heads';
       await FirebaseFirestore.instance.collection('users').doc(uid).set({'chatBubbleMode': mode}, SetOptions(merge: true));
     } catch (_) {}
   }
@@ -41,11 +61,24 @@ class ChatBubbleMode {
   /// FCM-এর ডেটা থেকে নোটিফিকেশন + (বাছাই অনুযায়ী) বাবল বা চ্যাট হেড দেখানো।
   /// ব্যাকগ্রাউন্ডে (অ্যাপ বন্ধ থাকলেও) চলে।
   static Future<void> showFromData(Map<String, dynamic> d) async {
+    final locked = await appLockOn(); // prefs নতুন করে পড়ে, তাই আগে
+    if (locked && await _hidden()) return; // অ্যাপ লুকানো: কোনো চিহ্নও নয়
     final mode = await get();
     String lang = 'en';
     try {
       lang = (await SharedPreferences.getInstance()).getString('app_language') ?? 'en';
     } catch (_) {}
+    if (locked) {
+      // নাম, লেখা, ছবি, বাবল, শব্দ কিছুই নয়: শুধু আইকনের কোণের চিহ্ন
+      await ChatBubbles.showPrivate({
+        'text': lang == 'bn' ? 'নতুন মেসেজ এসেছে' : 'You have a new message',
+        'chatId': '${d['chatId'] ?? ''}',
+        'chatName': '${d['chatName'] ?? ''}',
+        'senderId': '${d['senderId'] ?? ''}',
+        'isGroup': '${d['isGroup'] ?? 'false'}',
+      });
+      return;
+    }
     await ChatBubbles.show({
       'chatId': '${d['chatId'] ?? ''}',
       'chatName': '${d['chatName'] ?? ''}',

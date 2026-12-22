@@ -9,6 +9,7 @@ import 'bot_chat_screen.dart';
 import 'user_profile_cache.dart';
 import 'widgets/avatar_image.dart';
 import 'language_manager.dart' show trx, LanguageManager;
+import 'study_chat/background_access.dart';
 import 'study_chat/chat_core.dart';
 
 class ConversationsScreen extends StatefulWidget {
@@ -113,6 +114,9 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
     super.initState();
     if (currentUser != null) {
       _combinedStream = _createCombinedStream();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) askBackgroundAccessOnce(context);
+      });
     }
   }
 

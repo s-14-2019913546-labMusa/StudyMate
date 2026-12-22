@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/services.dart'; // ক্লিপবোর্ডে কপি করার জন্য
+import 'main.dart' show scaffoldMessengerKey;
 import 'login_screen.dart'; // লগইন স্ক্রিন ইমপোর্ট করা হলো
 import 'social_hub_screen.dart'; // সোশ্যাল হাব স্ক্রিন ইমপোর্ট করা হলো
 import 'edit_profile_screen.dart';
@@ -12,6 +13,7 @@ import 'theme_manager.dart';
 import 'gamification_service.dart';
 import 'language_manager.dart';
 import 'app_lock_service.dart';
+import 'app_hide_service.dart';
 import 'app_lock_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'cloud_backup_screen.dart';
@@ -21,7 +23,9 @@ import 'app_entry.dart';
 import 'nightly_summary_service.dart';
 import 'onboarding_screen.dart';
 import 'widgets/avatar_image.dart';
+import 'study_chat/background_access.dart';
 import 'study_chat/chat_bubble_mode.dart';
+import 'study_habits_service.dart';
 import 'package:chat_bubbles/chat_bubbles.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -41,7 +45,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String _institution = "No Institution Set";
   String _academicYear = "";
   String _major = "";
-  double _dailyGoal = 2.0;
+  int _dailyGoalMinutes = 240;
   int _totalTasksDone = 0;
   int _currentStreak = 0;
   int _totalXP = 0;
@@ -76,8 +80,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
     
     final updatedUser = FirebaseAuth.instance.currentUser;
-    
+    final goal = await StudyHabitsService.getDailyGoal(); // Home আর Focus-এর একই লক্ষ্য
+    if (!mounted) return;
+
     setState(() {
+      _dailyGoalMinutes = goal;
       _user = updatedUser;
     });
     
@@ -91,7 +98,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
             _institution = data['institution'] as String? ?? "No Institution Set";
             _academicYear = data['academicYear'] as String? ?? "";
             _major = data['major'] as String? ?? "";
-            _dailyGoal = (data['dailyStudyGoalHours'] ?? 2.0) as double;
             _photoUrl = data['photoUrl'] as String? ?? updatedUser?.photoURL;
           });
         }
@@ -244,7 +250,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
                       _buildStatCard(context, _totalTasksDone.toString(), 'Tasks Done'.tr(), Icons.check_circle_rounded, Colors.green),
-                      _buildStatCard(context, '${_dailyGoal.toInt()}h', 'Goal/Day'.tr(), Icons.access_time_filled_rounded, Colors.blue),
+                      _buildStatCard(context, '${StudyHabitsService.goalHoursText(_dailyGoalMinutes)}h', 'Goal/Day'.tr(), Icons.access_time_filled_rounded, Colors.blue),
                       _buildStatCard(context, _currentStreak.toString(), 'Day Streak'.tr(), Icons.local_fire_department_rounded, Colors.orange),
                     ],
                   ),
@@ -519,6 +525,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         child: Icon(Icons.security_rounded, color: Theme.of(context).colorScheme.primary),
                       ),
                       title: Text('App Lock'.tr(), style: const TextStyle(fontWeight: FontWeight.w600)),
+                      subtitle: Text(trx('When on, new messages make no sound and show no name or text, only a mark on the icon',
+                          'চালু থাকলে নতুন মেসেজে শব্দ, নাম বা লেখা নয়, শুধু আইকনের কোণে লাল চিহ্ন')),
                       trailing: Switch(
                         value: AppLockService().isAppLockEnabled(),
                         onChanged: (val) async {
@@ -529,6 +537,53 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ),
                     ),
                   ),
+                  if (AppLockService().isAppLockEnabled())
+                    ListenableBuilder(
+                      listenable: AppLockService(),
+                      builder: (context, _) => Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+                            child: Text(trx('Lock after leaving the app', 'অ্যাপ থেকে বের হলে কখন লক হবে')),
+                          ),
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              for (final (sec, label) in [
+                                (0, trx('At once', 'সাথে সাথে')),
+                                (60, trx('1 minute', '১ মিনিট পরে')),
+                                (300, trx('5 minutes', '৫ মিনিট পরে')),
+                              ])
+                                ChoiceChip(
+                                  label: Text(label),
+                                  selected: AppLockService().timeoutSeconds == sec,
+                                  onSelected: (_) => AppLockService().setTimeoutSeconds(sec),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                        ],
+                      ),
+                    ),
+
+                  // অ্যাপ লুকানো
+                  Card(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: AppHide.on,
+                      builder: (context, hidden, _) => SwitchListTile(
+                        secondary: Icon(Icons.visibility_off_rounded, color: Theme.of(context).colorScheme.primary),
+                        title: Text(trx('Hide the app', 'অ্যাপ লুকান'), style: const TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: Text(AppLockService().isAppLockEnabled()
+                            ? trx('The icon turns into a Calculator; no notifications or alarms',
+                                'আইকন ক্যালকুলেটর হয়ে যাবে; কোনো নোটিফিকেশন বা অ্যালার্ম আসবে না')
+                            : trx('Turn on App Lock first', 'আগে অ্যাপ লক চালু করুন')),
+                        value: hidden,
+                        onChanged: AppLockService().isAppLockEnabled() ? (v) => _toggleHide(context, v) : null,
+                      ),
+                    ),
+                  ),
                 ],
               ),
             );
@@ -536,6 +591,45 @@ class _ProfileScreenState extends State<ProfileScreen> {
         );
       },
     );
+  }
+
+  Future<void> _toggleHide(BuildContext context, bool hide) async {
+    if (hide) {
+      final yes = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(trx('Hide StudyMate?', 'StudyMate লুকাবেন?')),
+          content: SingleChildScrollView(
+            child: Text(trx(
+                '• On the home screen StudyMate becomes "Calculator".\n'
+                    '• No messages, reminders, prayer or wake-up alarms will come while it is hidden.\n'
+                    '• The StudyMate home-screen widget goes away.\n\n'
+                    'To open it: open Calculator, type your App Lock PIN and press =. '
+                    'For fingerprint or a forgotten PIN, press and hold =.\n\n'
+                    'To show it again, turn this off here.',
+                '• হোম স্ক্রিনে StudyMate-এর জায়গায় "ক্যালকুলেটর" দেখা যাবে।\n'
+                    '• লুকানো থাকলে মেসেজ, পড়ার রিমাইন্ডার, নামাজ বা ঘুম ভাঙার অ্যালার্ম কিছুই আসবে না।\n'
+                    '• হোম স্ক্রিনের StudyMate উইজেট সরে যাবে।\n\n'
+                    'খুলতে: ক্যালকুলেটর খুলে অ্যাপ লকের পিন লিখে = চাপুন। '
+                    'ফিঙ্গার দিয়ে খুলতে বা পিন ভুলে গেলে = চেপে ধরে রাখুন।\n\n'
+                    'আবার আগের মতো করতে এখানে এসে এটা বন্ধ করুন।')),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(trx('Cancel', 'না'))),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(trx('Hide', 'লুকান'))),
+          ],
+        ),
+      );
+      if (yes != true) return;
+    }
+    final ok = await AppHide.set(hide);
+    scaffoldMessengerKey.currentState?.showSnackBar(SnackBar(
+      content: Text(!ok
+          ? trx('Could not change the icon', 'আইকন বদলানো গেল না')
+          : hide
+              ? trx('It hides when you leave the app. Open Calculator, type the PIN, then =', 'অ্যাপ থেকে বের হলেই লুকিয়ে যাবে। খুলতে ক্যালকুলেটরে পিন লিখে = চাপুন')
+              : trx('StudyMate comes back on the home screen when you leave the app', 'অ্যাপ থেকে বের হলেই StudyMate আবার হোম স্ক্রিনে আসবে')),
+    ));
   }
 
   Future<void> _handleAppLockToggle(bool enable) async {
@@ -917,6 +1011,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final supported = await ChatBubbles.bubblesSupported();
     bool overlayOk = await ChatBubbles.canDrawOverlays();
     bool bubblesOk = await ChatBubbles.bubblesAllowed();
+    bool backgroundOk = await ChatBubbles.backgroundAllowed();
+    bool keepAlive = await MessageKeepAlive.isOn();
     if (!context.mounted) return;
     await showModalBottomSheet(
       context: context,
@@ -929,6 +1025,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           Future<void> refresh() async {
             overlayOk = await ChatBubbles.canDrawOverlays();
             bubblesOk = await ChatBubbles.bubblesAllowed();
+            backgroundOk = await ChatBubbles.backgroundAllowed();
             if (ctx.mounted) setSheet(() {});
           }
 
@@ -982,6 +1079,37 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     style: TextStyle(color: scheme.onSurface.withValues(alpha: 0.7)),
                   ),
                 ),
+                SwitchListTile(
+                  secondary: Icon(Icons.bolt_rounded, color: scheme.primary),
+                  title: Text(trx('Get messages at once', 'মেসেজ সাথে সাথে আনো'),
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text(trx(
+                      'Turn on if messages do not arrive after you leave the app. A small silent notification stays; battery use goes up a little.',
+                      'অ্যাপ থেকে বের হলে মেসেজ না এলে চালু করুন। ছোট একটা নীরব নোটিফিকেশন থেকে যাবে, ব্যাটারি সামান্য বেশি লাগবে।')),
+                  value: keepAlive,
+                  onChanged: (v) async {
+                    await MessageKeepAlive.set(v);
+                    setSheet(() => keepAlive = v);
+                  },
+                ),
+                if (keepAlive)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: Text(
+                      trx(
+                          'Some phones shut the app down when you clear recent apps, and then no message can arrive. '
+                              'To stop that: open recent apps → tap the name StudyMate above its card (or press and hold the card) → Lock.',
+                          'সাম্প্রতিক অ্যাপ সাফ করলে কিছু ফোন অ্যাপটা পুরো বন্ধ করে দেয়, তখন মেসেজ আসতে পারে না। '
+                              'ঠেকাতে: সাম্প্রতিক অ্যাপ খুলুন → কার্ডের ওপরে StudyMate নামে চাপুন (বা কার্ড চেপে ধরুন) → Lock।'),
+                      style: TextStyle(fontSize: 13, color: scheme.onSurface.withValues(alpha: 0.7)),
+                    ),
+                  ),
+                if (!backgroundOk && !keepAlive)
+                  warning(
+                      trx('Your phone may block messages while the app is closed', 'অ্যাপ বন্ধ থাকলে ফোন মেসেজ আটকে দিতে পারে'),
+                      trx('Allow', 'অনুমতি দিন'), () async {
+                    await ChatBubbles.requestBackground();
+                  }),
                 option('off', Icons.notifications_rounded, trx('Off (notification only)', 'বন্ধ (শুধু নোটিফিকেশন)'),
                     trx('A normal notification', 'সাধারণ নোটিফিকেশন আসবে')),
                 option(

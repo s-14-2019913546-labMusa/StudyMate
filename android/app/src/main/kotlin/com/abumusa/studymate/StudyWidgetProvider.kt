@@ -27,7 +27,7 @@ class StudyWidgetProvider : HomeWidgetProvider() {
                 setTextViewText(R.id.widget_prayer, widgetData.getString("prayer", ""))
                 setTextViewText(R.id.widget_progress, widgetData.getString("progress", ""))
 
-                val open = HomeWidgetLaunchIntent.getActivity(context, MainActivity::class.java)
+                val open = HomeWidgetLaunchIntent.getActivity(context, RootActivity::class.java)
                 setOnClickPendingIntent(R.id.widget_root, open)
             }
             appWidgetManager.updateAppWidget(id, views)

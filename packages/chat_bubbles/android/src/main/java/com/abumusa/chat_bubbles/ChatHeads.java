@@ -2,13 +2,17 @@ package com.abumusa.chat_bubbles;
 
 import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.util.Log;
@@ -25,10 +29,11 @@ import java.util.Map;
 
 /**
  * মেসেঞ্জারের মতো Chat Head: অন্য অ্যাপের উপরে গোল ছবি।
- * টানা যায়, ছাড়লে পাশের কিনারায় লেগে যায়, নিচের ✕-এ ফেললে বন্ধ, চাপলে চ্যাট খোলে।
+ * চাপলে শুধু ছোট চ্যাট জানালা খোলে (পুরো অ্যাপ নয়), আবার চাপলে জানালা বন্ধ হয়ে হেড কিনারায় আধা-লুকানো থাকে।
+ * টেনে নিচের ✕-এ ফেললে বন্ধ।
  * সব কাজ মূল (UI) থ্রেডে।
  */
-final class ChatHeads {
+public final class ChatHeads {
     private static final String TAG = "ChatHeads";
 
     private static Context app;
@@ -41,6 +46,14 @@ final class ChatHeads {
     private static int count = 0;
     private static String currentChat;
     private static Map<String, Object> current;
+
+    /** ছোট চ্যাট জানালা (চোখের সামনে থাকলে; না থাকলে null) আর তাতে কোন চ্যাট */
+    private static Activity window;
+    private static String windowChat;
+    private static boolean leftSide = false;
+    private static final Handler ui = new Handler(Looper.getMainLooper());
+    private static final Runnable autoDock = () -> { if (window == null) dock(); };
+    private static final long DOCK_AFTER = 4000;
 
     private ChatHeads() {}
 
@@ -67,6 +80,7 @@ final class ChatHeads {
             current = a;
             badge.setText(count > 9 ? "9+" : String.valueOf(count));
             badge.setVisibility(View.VISIBLE);
+            if (window == null) toEdge();
             head.animate().scaleX(1.12f).scaleY(1.12f).setDuration(120)
                     .withEndAction(() -> { if (head != null) head.animate().scaleX(1f).scaleY(1f).setDuration(120); });
         } catch (Throwable t) {
@@ -78,7 +92,14 @@ final class ChatHeads {
     @SuppressLint("ClickableViewAccessibility")
     private static void build() {
         int size = dp(64);
-        head = new FrameLayout(app);
+        head = new FrameLayout(app) {
+            @Override
+            protected void onConfigurationChanged(Configuration c) {
+                super.onConfigurationChanged(c);
+                // ফোন আড়াআড়ি হলে (যেমন গেম) নতুন মাপের কিনারায়
+                ui.post(() -> { if (head != null) { if (window != null) besideWindow(); else dock(); } });
+            }
+        };
 
         img = new ImageView(app);
         FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER);
@@ -108,9 +129,10 @@ final class ChatHeads {
 
         DisplayMetrics dm = app.getResources().getDisplayMetrics();
         lp = new WindowManager.LayoutParams(size, size, overlayType(),
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.TOP | Gravity.START;
+        leftSide = false;
         lp.x = dm.widthPixels - size;
         lp.y = dm.heightPixels / 4;
 
@@ -128,6 +150,8 @@ final class ChatHeads {
                         ox = lp.x;
                         oy = lp.y;
                         drag = false;
+                        ui.removeCallbacks(autoDock);
+                        head.setAlpha(1f);
                         return true;
                     case MotionEvent.ACTION_MOVE: {
                         float dx = e.getRawX() - sx, dy = e.getRawY() - sy;
@@ -146,12 +170,17 @@ final class ChatHeads {
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
                         if (!drag) {
-                            if (e.getActionMasked() == MotionEvent.ACTION_UP) open();
+                            // চেপে ধরে রেখে ছেড়ে দেওয়া মানে খোলা নয়
+                            boolean tap = e.getActionMasked() == MotionEvent.ACTION_UP
+                                    && e.getEventTime() - e.getDownTime() < 500;
+                            if (tap) toggle();
+                            else if (window == null) toEdge();
                         } else {
                             boolean close = nearClose();
                             hideClose();
                             if (close) removeAll();
-                            else snap();
+                            else if (window != null) besideWindow();
+                            else toEdge();
                         }
                         return true;
                 }
@@ -172,15 +201,47 @@ final class ChatHeads {
         DisplayMetrics dm = app.getResources().getDisplayMetrics();
         float cx = lp.x + dp(32), cy = lp.y + dp(32);
         float tx = dm.widthPixels / 2f, ty = dm.heightPixels - dp(110);
-        return Math.hypot(cx - tx, cy - ty) < dp(90);
+        return Math.hypot(cx - tx, cy - ty) < dp(110);
     }
 
-    private static void snap() {
+    private static void toEdge() {
+        if (head == null) return;
         DisplayMetrics dm = app.getResources().getDisplayMetrics();
         int size = dp(64);
-        int target = (lp.x + size / 2 < dm.widthPixels / 2) ? 0 : dm.widthPixels - size;
-        lp.y = Math.max(dp(24), Math.min(lp.y, dm.heightPixels - size - dp(48)));
+        leftSide = lp.x + size / 2 < dm.widthPixels / 2;
+        moveTo(leftSide ? 0 : dm.widthPixels - size, lp.y);
+        head.setAlpha(1f);
+        ui.removeCallbacks(autoDock);
+        ui.postDelayed(autoDock, DOCK_AFTER);
+    }
+
+    /** কিনারায় আধা-লুকানো: গেম বা অন্য অ্যাপে বাধা দেয় না */
+    private static void dock() {
+        if (head == null) return;
+        ui.removeCallbacks(autoDock);
+        DisplayMetrics dm = app.getResources().getDisplayMetrics();
+        int size = dp(64);
+        moveTo(leftSide ? -size / 2 : dm.widthPixels - size / 2, lp.y);
+        head.setAlpha(0.6f);
+    }
+
+    /** জানালা খোলা থাকলে তার ওপরে ডানদিকে */
+    private static void besideWindow() {
+        if (head == null) return;
+        ui.removeCallbacks(autoDock);
+        head.setAlpha(1f);
+        moveTo(app.getResources().getDisplayMetrics().widthPixels - dp(72), 0);
+    }
+
+    private static ValueAnimator mover;
+
+    private static void moveTo(int target, int y) {
+        if (head == null) return;
+        if (mover != null) mover.cancel();
+        DisplayMetrics dm = app.getResources().getDisplayMetrics();
+        lp.y = Math.max(0, Math.min(y, dm.heightPixels - dp(64) - dp(48)));
         ValueAnimator va = ValueAnimator.ofInt(lp.x, target);
+        mover = va;
         va.setDuration(180);
         va.addUpdateListener(an -> {
             lp.x = (int) an.getAnimatedValue();
@@ -231,23 +292,55 @@ final class ChatHeads {
         closeView = null;
     }
 
-    private static void open() {
-        Map<String, Object> a = current;
-        removeAll();
-        if (a == null || app == null) return;
+    /** চাপলে: জানালা বন্ধ থাকলে খোলে, একই চ্যাট খোলা থাকলে বন্ধ হয়ে কিনারায় যায় */
+    private static void toggle() {
+        if (window != null && currentChat != null && currentChat.equals(windowChat)) {
+            window.finish();
+            return; // windowHidden() হেডটাকে কিনারায় নেয়
+        }
+        if (current == null || app == null) return;
         try {
-            Intent i = ChatNotifier.openIntent(app, a);
+            Intent i = new Intent(Intent.ACTION_VIEW)
+                    .setClassName(app.getPackageName(), app.getPackageName() + ".ChatWindowActivity")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ChatNotifier.putExtras(i, current);
+            i.putExtra("sm_window", true);
+            windowChat = currentChat;
             app.startActivity(i);
+            count = 0;
+            if (badge != null) badge.setVisibility(View.GONE);
         } catch (Throwable t) {
             Log.e(TAG, "open", t);
         }
     }
 
+    /** ChatWindowActivity-র onStart / onStop থেকে */
+    public static void windowShown(Activity a) {
+        window = a;
+        besideWindow();
+    }
+
+    public static void windowHidden(Activity a) {
+        if (window != a) return;
+        window = null;
+        if (windowChat != null && windowChat.equals(ChatBubblesPlugin.openChatId)) ChatBubblesPlugin.openChatId = null;
+        dock();
+    }
+
+    /** চ্যাটটা পড়া হচ্ছে: ছোট জানালায় হলে হেড থাকে (শুধু সংখ্যা মোছে), মূল অ্যাপে হলে হেড সরে যায় */
     static void removeFor(String chatId) {
-        if (chatId != null && chatId.equals(currentChat)) removeAll();
+        if (chatId == null || !chatId.equals(currentChat)) return;
+        if (window != null && chatId.equals(windowChat)) {
+            count = 0;
+            if (badge != null) badge.setVisibility(View.GONE);
+        } else {
+            removeAll();
+        }
     }
 
     static void removeAll() {
+        ui.removeCallbacks(autoDock);
+        if (mover != null) mover.cancel();
         hideClose();
         if (head != null && wm != null) {
             try {
@@ -259,5 +352,6 @@ final class ChatHeads {
         count = 0;
         currentChat = null;
         current = null;
+        if (window != null) window.finish();
     }
 }

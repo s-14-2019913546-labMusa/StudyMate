@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
+import 'app_hide_service.dart';
 import 'main.dart'; // for navigatorKey
 import 'local_notification_service.dart';
 import 'language_manager.dart' show trx;
@@ -35,7 +36,7 @@ class PrayerTimerService {
   }
 
   Future<void> _checkPrayerTimes() async {
-    if (_isPopupActive) return;
+    if (_isPopupActive || AppHide.on.value) return;
 
     try {
       final dir = await getApplicationDocumentsDirectory();

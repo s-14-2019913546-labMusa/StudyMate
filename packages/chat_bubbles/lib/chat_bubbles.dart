@@ -27,6 +27,13 @@ class ChatBubbles {
   /// mode ('off' | 'bubbles' | 'heads'), me
   static Future<void> show(Map<String, String> data) => _call<void>('show', data);
 
+  /// অ্যাপ লক চালু থাকলে: নাম বা লেখা ছাড়া একটাই নীরব নোটিফিকেশন (শুধু আইকনের কোণের চিহ্নের জন্য)
+  static Future<void> showPrivate(Map<String, String> data) => _call<void>('showPrivate', data);
+  static Future<void> cancelPrivate() => _call<void>('cancelPrivate');
+
+  /// আগে দেখানো চ্যাট নোটিফিকেশন আর অ্যাপ আইকনের চ্যাট-শর্টকাট মুছে ফেলা
+  static Future<void> clearChats() => _call<void>('clearChats');
+
   /// অ্যাপটা কোনো চ্যাট খোলার জন্য চালু হলে সেই চ্যাট (একবারই পাওয়া যায়)
   static Future<Map<String, dynamic>?> launchChat() async {
     final r = await _call<Object>('getLaunchChat');
@@ -37,6 +44,11 @@ class ChatBubbles {
       _call<void>('setOpenChat', {'chatId': chatId, 'cancel': cancel});
 
   static Future<void> hideHeads() => _call<void>('hideHeads');
+
+  /// ফোন অ্যাপটাকে পেছনে "জমিয়ে" (freeze) না রাখার অনুমতি আছে কি না।
+  /// না থাকলে কিছু ফোনে (যেমন MEIZU) অ্যাপ থেকে বের হওয়ার পরে আসা মেসেজ হারিয়ে যায়।
+  static Future<bool> backgroundAllowed() async => await _call<bool>('backgroundAllowed') ?? true;
+  static Future<void> requestBackground() => _call<void>('requestBackground');
 
   static Future<bool> canDrawOverlays() async => await _call<bool>('canDrawOverlays') ?? false;
   static Future<void> requestOverlay() => _call<void>('requestOverlay');

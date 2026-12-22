@@ -5,7 +5,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'app_lock_service.dart';
 import 'chat_screen.dart';
+import 'language_manager.dart';
 import 'main.dart'; // Import main to access the global scaffoldMessengerKey
 import 'study_chat/chat_core.dart';
 import 'study_chat/chat_bubble_mode.dart';
@@ -73,10 +75,21 @@ class FcmService {
         // সেই চ্যাট এখন খোলা থাকলে আলাদা করে জানানোর দরকার নেই
         if (message.data['type'] == 'chat' && message.data['chatId'] == ChatCore.openChatId) return;
 
+        final lock = AppLockService();
+        final private = message.data['type'] == 'chat' && lock.isAppLockEnabled();
+        if (private && lock.isLocked) {
+          ChatBubbleMode.showFromData(message.data);
+          return;
+        }
+
         final dataOnly = message.data['dataOnly'] == 'true';
         if (message.notification != null || dataOnly) {
-          final title = message.notification?.title ?? message.data['title'] ?? 'StudyMate Notification';
-          final body = message.notification?.body ?? message.data['body'] ?? '';
+          final title = private
+              ? 'StudyMate'
+              : message.notification?.title ?? message.data['title'] ?? 'StudyMate Notification';
+          final body = private
+              ? trx('You have a new message', 'নতুন মেসেজ এসেছে')
+              : message.notification?.body ?? message.data['body'] ?? '';
 
           // Show foreground notification as a nice SnackBar using the global key
           scaffoldMessengerKey.currentState?.showSnackBar(
@@ -142,7 +155,9 @@ class FcmService {
   }
 
   /// chatId, chatName, isGroup, senderId দিয়ে চ্যাট খোলা
-  static void openChat(Map<String, dynamic> d) {
+  static void openChat(Map<String, dynamic> d) => AppLockService().whenUnlocked(() => _pushChat(d));
+
+  static void _pushChat(Map<String, dynamic> d) {
     final chatId = d['chatId']?.toString();
     if (chatId == null || chatId.isEmpty) return;
     if (ChatCore.openChatId == chatId) return;

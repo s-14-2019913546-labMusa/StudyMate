@@ -8,6 +8,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
 
 import androidx.annotation.NonNull;
@@ -101,6 +102,20 @@ public class ChatBubblesPlugin implements FlutterPlugin, MethodChannel.MethodCal
                     result.success(null);
                     break;
                 }
+                case "showPrivate": {
+                    Object a = call.arguments;
+                    if (a instanceof Map) ChatNotifier.showPrivate(ctx, (Map<String, Object>) a);
+                    result.success(null);
+                    break;
+                }
+                case "cancelPrivate":
+                    ChatNotifier.cancelPrivate(ctx);
+                    result.success(null);
+                    break;
+                case "clearChats":
+                    ChatNotifier.clearChats(ctx);
+                    result.success(null);
+                    break;
                 case "getLaunchChat":
                     result.success(pending);
                     pending = null;
@@ -119,6 +134,17 @@ public class ChatBubblesPlugin implements FlutterPlugin, MethodChannel.MethodCal
                 }
                 case "hideHeads":
                     new Handler(Looper.getMainLooper()).post(ChatHeads::removeAll);
+                    result.success(null);
+                    break;
+                case "backgroundAllowed": {
+                    PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+                    result.success(Build.VERSION.SDK_INT < 23
+                            || pm.isIgnoringBatteryOptimizations(ctx.getPackageName()));
+                    break;
+                }
+                case "requestBackground":
+                    start(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:" + ctx.getPackageName())));
                     result.success(null);
                     break;
                 case "canDrawOverlays":

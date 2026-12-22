@@ -177,6 +177,68 @@ final class ChatNotifier {
         }
     }
 
+    // ---------- অ্যাপ লক চালু থাকলে ----------
+    // আগের "study_chat_private" চ্যানেলে শব্দ ছিল; চ্যানেলের শব্দ পরে বদলানো যায় না, তাই নতুন নাম
+    private static final String PRIVATE_CHANNEL = "study_chat_silent";
+    private static final String PRIVATE_TAG = "private";
+    private static int privateCount = 0;
+
+    /** কে বা কী লিখেছে তা ছাড়া একটাই নীরব নোটিফিকেশন: শব্দ, ভাইব্রেশন, ভেসে ওঠা কিছুই নেই, শুধু আইকনের কোণে চিহ্ন। */
+    static synchronized void showPrivate(Context ctx, Map<String, Object> a) {
+        String chatId = s(a, "chatId");
+        if (chatId.isEmpty() || chatId.equals(ChatBubblesPlugin.openChatId)) return;
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            NotificationChannel ch = new NotificationChannel(PRIVATE_CHANNEL, "Study Chat (App Lock)",
+                    NotificationManager.IMPORTANCE_DEFAULT);
+            ch.setDescription("New message alert without name or text");
+            ch.setLockscreenVisibility(android.app.Notification.VISIBILITY_SECRET);
+            ch.setSound(null, null);
+            ch.enableVibration(false);
+            ch.setShowBadge(true);
+            nm.createNotificationChannel(ch);
+            nm.deleteNotificationChannel("study_chat_private");
+        }
+        privateCount++;
+        PendingIntent pi = PendingIntent.getActivity(ctx, PRIVATE_TAG.hashCode(), openIntent(ctx, a),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        NotificationCompat.Builder nb = new NotificationCompat.Builder(ctx, PRIVATE_CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat_chat)
+                .setColor(0xFF4F46E5)
+                .setContentTitle("StudyMate")
+                .setContentText(s(a, "text"))
+                .setNumber(privateCount)
+                .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setSilent(true)
+                .setAutoCancel(true)
+                .setContentIntent(pi);
+        try {
+            NotificationManagerCompat.from(ctx).notify(PRIVATE_TAG, NOTIF_ID, nb.build());
+        } catch (SecurityException e) {
+            Log.w(TAG, "no notification permission");
+        }
+    }
+
+    static synchronized void cancelPrivate(Context ctx) {
+        privateCount = 0;
+        cancel(ctx, PRIVATE_TAG);
+    }
+
+    /** লেখাসহ পুরোনো চ্যাট নোটিফিকেশন আর আইকনের শর্টকাট (বন্ধুদের নাম) সরানো */
+    static void clearChats(Context ctx) {
+        synchronized (history) {
+            history.clear();
+        }
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            for (android.service.notification.StatusBarNotification n : nm.getActiveNotifications()) {
+                if (CHANNEL.equals(n.getNotification().getChannelId())) nm.cancel(n.getTag(), n.getId());
+            }
+        }
+        ShortcutManagerCompat.removeAllDynamicShortcuts(ctx);
+    }
+
     static void cancel(Context ctx, String chatId) {
         try {
             NotificationManagerCompat.from(ctx).cancel(chatId, NOTIF_ID);
@@ -194,7 +256,7 @@ final class ChatNotifier {
     static Intent openIntent(Context ctx, Map<String, Object> a) {
         // ডেটা (uri) দিই না: তাহলে অ্যাপের আগের টাস্কটাই সামনে আসে, নতুন কপি খোলে না
         Intent i = new Intent(Intent.ACTION_VIEW)
-                .setClassName(ctx.getPackageName(), ctx.getPackageName() + ".MainActivity")
+                .setClassName(ctx.getPackageName(), ctx.getPackageName() + ".RootActivity")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         putExtras(i, a);
         return i;
@@ -215,6 +277,7 @@ final class ChatNotifier {
                 i.getStringExtra("sm_chat_name"),
                 i.getBooleanExtra("sm_is_group", false),
                 i.getStringExtra("sm_sender_id"));
+        m.put("window", i.getBooleanExtra("sm_window", false));
         // একই ইন্টেন্ট দ্বিতীয়বার (যেমন স্ক্রিন ঘোরালে) যেন আবার চ্যাট না খোলে
         i.removeExtra("sm_chat_id");
         return m;

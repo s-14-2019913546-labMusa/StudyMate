@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'app_hide_service.dart';
 import 'language_manager.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -31,6 +32,7 @@ class SleepTimerService {
   }
 
   Future<void> _checkSleepTimes() async {
+    if (AppHide.on.value) return;
     final prefs = await SharedPreferences.getInstance();
     
     final String? expectedStartStr = prefs.getString('expected_sleep_start');
