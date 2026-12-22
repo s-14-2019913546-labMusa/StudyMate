@@ -1,0 +1,50 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // এখানে যা লেখা নেই তা বন্ধ। কোথাও "list" নেই: কেউ ফাইলের তালিকা দেখতে পারবে না।
+    // অ্যাপ ছবি দেখায় মেসেজ/নোটে রাখা ডাউনলোড লিংক দিয়ে; সেই লিংক এই নিয়মে আটকায় না।
+    function signedIn() { return request.auth != null; }
+    function smallerThan(mb) { return request.resource.size < mb * 1024 * 1024; }
+    // ফাইলের নাম "uid_..." দিয়ে শুরু = নিজের ফাইল
+    function myName(file) { return signedIn() && file.split('_')[0] == request.auth.uid; }
+
+    // প্রোফাইল ছবি: সাইন ইন করা সবাই দেখবে, বদলাবে শুধু নিজে
+    match /profile_photos/{file} {
+      allow get: if signedIn();
+      allow create, update: if signedIn() && file == request.auth.uid + '.jpg' && smallerThan(10);
+    }
+
+    // ক্লাউড ব্যাকআপ: শুধু মালিক
+    match /backups/{uid}/{file} {
+      allow get, delete: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid && smallerThan(50);
+    }
+
+    // নোটের ছবি ও অডিও: শুধু মালিক
+    match /notes_images/{file} {
+      allow get, delete: if myName(file);
+      allow create, update: if myName(file) && smallerThan(20);
+    }
+    match /notes_audio/{file} {
+      allow get, delete: if myName(file);
+      allow create, update: if myName(file) && smallerThan(50);
+    }
+
+    // চ্যাটের ছবি, ফাইল, ভয়েস। ১-১ চ্যাটের id = "uid1_uid2": শুধু ওই দুজন।
+    // গ্রুপের id এলোমেলো: ফাইলের পুরো ঠিকানা জানা থাকলেই শুধু খোলা যাবে।
+    // একবার রাখা ফাইল কেউ বদলাতে বা মুছতে পারবে না।
+    match /chat_media/{chatId}/{file} {
+      function mayUse() {
+        return signedIn() && (!chatId.matches('.+_.+') || request.auth.uid in chatId.split('_'));
+      }
+      allow get: if mayUse();
+      allow create: if mayUse() && resource == null && smallerThan(50);
+    }
+
+    // গ্রুপের ছবি (নাম = গ্রুপের এলোমেলো id)
+    match /group_photos/{file} {
+      allow get: if signedIn();
+      allow create, update: if signedIn() && smallerThan(20);
+    }
+  }
+}

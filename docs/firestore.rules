@@ -107,20 +107,89 @@ service cloud.firestore {
     // ২. শেয়ার্ড এবং গ্লোবাল রুমস / চ্যাট রুলস
     // ==========================================
 
-    // চ্যাট কালেকশন (chats/chatId এবং chats/chatId/messages/msgId)
+    // চ্যাট (chats/{chatId} এবং chats/{chatId}/messages/{msgId}) — শুধু সদস্যরা
+    // ১-১ চ্যাটের id = "uid1_uid2", তাই সদস্য কারা তা id থেকেই জানা যায়।
+    // গ্রুপের id-তে "_" নেই; সদস্য কারা তা participants তালিকায় আছে।
     match /chats/{chatId} {
-      allow read, write: if isAuthenticated();
-      match /{document=**} {
-        allow read, write: if isAuthenticated();
+      function me() { return request.auth.uid; }
+      function isPairId() { return chatId.matches('.+_.+'); }
+      function inPair() { return isAuthenticated() && me() in chatId.split('_'); }
+      function inList(chat) { return isAuthenticated() && me() in chat.get('participants', []); }
+      function memberOf(chat) { return isPairId() ? inPair() : inList(chat); }
+      function isAdmin(chat) { return me() in chat.get('admins', []); }
+      function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+
+      // এখনো তৈরি হয়নি এমন চ্যাট আছে কি না দেখা যাবে (নতুন চ্যাট খোলার আগে অ্যাপ দেখে নেয়)
+      allow get: if isAuthenticated() && (resource == null || memberOf(resource.data));
+      // তালিকা: শুধু যেসব চ্যাটের participants-এ আমি আছি
+      allow list: if isAuthenticated() && request.auth.uid in resource.data.participants;
+
+      allow create: if isAuthenticated() && (
+        // ১-১: id আর participants-এর দুজন একই হতে হবে
+        (inPair()
+          && request.resource.data.get('isGroup', false) == false
+          && request.resource.data.participants.size() == 2
+          && request.resource.data.participants.toSet() == chatId.split('_').toSet())
+        ||
+        // গ্রুপ: যে খুলছে সে নিজে সদস্য ও অ্যাডমিন
+        (!isPairId()
+          && request.resource.data.isGroup == true
+          && request.resource.data.createdBy == me()
+          && me() in request.resource.data.participants
+          && request.resource.data.admins == [me()])
+      );
+
+      allow update: if isAuthenticated()
+                    && memberOf(resource.data)
+                    && !changed().hasAny(['isGroup', 'createdBy', 'createdAt'])
+                    && (!changed().hasAny(['participants', 'admins', 'groupName', 'groupPhotoUrl', 'weeklyGoalMinutes'])
+                        || (!isPairId() && (isAdmin(resource.data) || onlyLeaving())));
+
+      // অ্যাডমিন না হলে শুধু নিজেকে তালিকা থেকে সরানো যাবে (গ্রুপ ছাড়া)
+      function onlyLeaving() {
+        return !changed().hasAny(['groupName', 'groupPhotoUrl', 'weeklyGoalMinutes', 'admins'])
+               && request.resource.data.participants.toSet()
+                  == resource.data.participants.toSet().difference([me()].toSet());
+      }
+
+      // শেষ সদস্য বের হলে অ্যাপ গ্রুপটা মুছে দেয়
+      allow delete: if isAuthenticated() && !isPairId()
+                    && inList(resource.data)
+                    && resource.data.participants.size() <= 1;
+
+      match /messages/{messageId} {
+        function canUse() {
+          return isAuthenticated() && (isPairId()
+            ? inPair()
+            : inList(get(/databases/$(database)/documents/chats/$(chatId)).data));
+        }
+        function msgChanged() { return request.resource.data.diff(resource.data).affectedKeys(); }
+        // reactions / votes-এ শুধু নিজের ঘরটা বদলেছে কি না
+        function onlyMine(field) {
+          return request.resource.data.get(field, {}).diff(resource.data.get(field, {}))
+                   .affectedKeys().hasOnly([me()]);
+        }
+
+        allow read: if canUse();
+        // নিজের নামে, অথবা "অমুক গ্রুপে যোগ দিয়েছে" ধরনের সিস্টেম মেসেজ
+        allow create: if canUse()
+                      && request.resource.data.senderId in [me(), 'system'];
+        allow update: if canUse() && (
+          // নিজের মেসেজ: লেখা বদলানো বা "মুছে ফেলা" চিহ্ন
+          (resource.data.senderId == me()
+            && msgChanged().hasOnly(['content', 'isEdited', 'isDeleted']))
+          // যেকোনো মেসেজে নিজের রিঅ্যাকশন বা ভোট
+          || (msgChanged().hasOnly(['reactions', 'votes'])
+            && onlyMine('reactions') && onlyMine('votes'))
+        );
+        // অ্যাপ মেসেজ সত্যি মুছে না, isDeleted চিহ্ন দেয়
+        allow delete: if false;
       }
     }
 
-    // কনভারসেশন কালেকশন
-    match /conversations/{convId} {
-      allow read, write: if isAuthenticated();
-      match /{document=**} {
-        allow read, write: if isAuthenticated();
-      }
+    // কনভারসেশন কালেকশন: অ্যাপ এটা ব্যবহার করে না, তাই সম্পূর্ণ বন্ধ
+    match /conversations/{document=**} {
+      allow read, write: if false;
     }
 
     // পার্টনার রুম কালেকশন

@@ -412,18 +412,18 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
           });
         }
 
+        // সিস্টেম মেসেজ আগে: বের হওয়ার পর সার্ভার আর লিখতে দেয় না
+        await chatRef.collection('messages').add({
+          'senderId': 'system',
+          'content': '${currentUser!.displayName ?? 'Someone'} left the group',
+          'timestamp': FieldValue.serverTimestamp(),
+        });
+
         // এবার নিজের ডাটা সরানো
         await chatRef.update({
           'participants': FieldValue.arrayRemove([currentUser!.uid]),
           'admins': FieldValue.arrayRemove([currentUser!.uid]),
           'unreadCount.${currentUser!.uid}': FieldValue.delete(),
-        });
-
-        // সিস্টেমে চ্যাট মেসেজ দেওয়া
-        await chatRef.collection('messages').add({
-          'senderId': 'system',
-          'content': '${currentUser!.displayName ?? 'Someone'} left the group',
-          'timestamp': FieldValue.serverTimestamp(),
         });
 
         if (mounted) {
