@@ -1336,6 +1336,7 @@ class _QuickNotesScreenState extends State<QuickNotesScreen> {
       backgroundColor: bgColor,
       appBar: AppBar(
         backgroundColor: bgColor,
+        systemOverlayStyle: ThemeManager.statusBarFor(ThemeData.estimateBrightnessForColor(bgColor)),
         title: Text(trx('Smart Notes', 'স্মার্ট নোট'), style: TextStyle(fontWeight: FontWeight.bold, color: textColor)),
         elevation: 0,
         iconTheme: IconThemeData(color: textColor),
@@ -1819,6 +1820,7 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
       backgroundColor: bgColor,
       appBar: AppBar(
         backgroundColor: bgColor,
+        systemOverlayStyle: ThemeManager.statusBarFor(ThemeData.estimateBrightnessForColor(bgColor)),
         elevation: 0,
         iconTheme: IconThemeData(color: textColor),
         actions: [

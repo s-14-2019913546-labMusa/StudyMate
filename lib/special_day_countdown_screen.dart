@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'language_manager.dart';
 import 'widgets/empty_state.dart';
 import 'widgets/skeleton.dart';
+import 'theme_manager.dart';
 
 // =============================================
 // DATA MODELS
@@ -1179,6 +1180,7 @@ class _CountdownFolderDetailScreenState extends State<CountdownFolderDetailScree
       appBar: AppBar(
         elevation: 0,
         backgroundColor: widget.folder.color,
+        systemOverlayStyle: ThemeManager.statusBarFor(Brightness.dark),
         foregroundColor: Colors.white,
         title: Row(
           children: [

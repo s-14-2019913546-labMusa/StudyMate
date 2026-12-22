@@ -87,6 +87,26 @@ class GoogleSheetRoutineService {
     return content;
   }
 
+  /// সিলেবাস ট্র্যাকারের "সম্পন্ন করার তারিখ" রুটিনের তারিখ নয়।
+  static final _doneDateHeader = RegExp(
+      r'(সম্পন্ন করার|শেষের তারিখ|আপডেট|complet|finish|updated?\b|last )',
+      caseSensitive: false);
+  static final _progressHeader =
+      RegExp(r'(প্রস্তুতি\s*%|অগ্রগতি|progress)', caseSensitive: false);
+
+  /// বাংলা "য়" এক অক্ষরে (U+09DF) বা দুই অক্ষরে (য + ়) লেখা যায়; দুটোকেই এক ধরা হয়।
+  static String _header(String raw) =>
+      raw.trim().toLowerCase().replaceAll('\u09DF', '\u09AF\u09BC');
+
+  static bool _isRoutineDateHeader(String h) =>
+      (h.contains('তারিখ') || h.contains('date')) && !_doneDateHeader.hasMatch(h);
+
+  /// বিষয় বা টপিক কিছু একটা আছে — না থাকলে সেটা টাস্ক নয়।
+  static bool hasTaskContent(Map<String, String> row) =>
+      (row['subject'] ?? '').trim().isNotEmpty ||
+      (row['topic'] ?? '').trim().isNotEmpty ||
+      (row['title'] ?? '').trim().isNotEmpty;
+
   /// Parse CSV string into structured task rows with smart multi-table detection
   static List<Map<String, String>> parseCsvToRows(String csvContent) {
     final List<Map<String, String>> rows = [];
@@ -104,11 +124,11 @@ class GoogleSheetRoutineService {
       bool hasSubOrTopicCol = false;
 
       for (final cell in row) {
-        final lower = cell.trim().toLowerCase();
-        if (lower.contains('তারিখ') || lower.contains('date')) {
+        final lower = _header(cell);
+        if (_isRoutineDateHeader(lower)) {
           hasDateCol = true;
         }
-        if (lower.contains('বিষয়') ||
+        if (lower.contains('বিষয়') ||
             lower.contains('মডিউল') ||
             lower.contains('সেশন') ||
             lower.contains('পরীক্ষা') ||
@@ -116,7 +136,7 @@ class GoogleSheetRoutineService {
             lower.contains('subject') ||
             lower.contains('course') ||
             lower.contains('topic') ||
-            lower.contains('অধ্যায়') ||
+            lower.contains('অধ্যায়') ||
             lower.contains('টাস্ক') ||
             lower.contains('সিলেবাস')) {
           hasSubOrTopicCol = true;
@@ -146,20 +166,20 @@ class GoogleSheetRoutineService {
       int noteCol = -1;
 
       for (int c = 0; c < headerRow.length; c++) {
-        final h = headerRow[c].trim().toLowerCase();
+        final h = _header(headerRow[c]);
         if (h.isEmpty) continue;
 
-        if (dateCol == -1 && (h.contains('তারিখ') || h.contains('date'))) {
+        if (dateCol == -1 && _isRoutineDateHeader(h)) {
           dateCol = c;
         } else if (subCol == -1 &&
-            (h.contains('বিষয়') ||
+            (h.contains('বিষয়') ||
                 h.contains('মডিউল') ||
                 h.contains('সেশন') ||
                 h.contains('রুটিন ধরন') ||
                 h.contains('subject') ||
                 h.contains('course'))) {
           subCol = c;
-        } else if (h.contains('অধ্যায়') ||
+        } else if (h.contains('অধ্যায়') ||
             h.contains('topic') ||
             h.contains('chapter') ||
             h.contains('title') ||
@@ -172,7 +192,7 @@ class GoogleSheetRoutineService {
         } else if (durCol == -1 &&
             (h.contains('ঘণ্টা') ||
                 h.contains('duration') ||
-                h.contains('সময়') ||
+                h.contains('সময়') ||
                 h.contains('মিনিট') ||
                 h.contains('min') ||
                 h.contains('hour'))) {
@@ -277,7 +297,13 @@ class GoogleSheetRoutineService {
     final List<Map<String, String>> rows = [];
     if (parsedRows.length < 2) return rows;
 
-    final headers = parsedRows.first.map((h) => _normalizeHeader(h)).toList();
+    // প্রথম সারি সত্যিই কলামের নাম কি না (শিরোনাম/ব্যানার বা সিলেবাস ট্র্যাকার হলে রুটিন নয়)
+    final first = parsedRows.first;
+    if (first.where((h) => h.trim().isNotEmpty).length < 2) return rows;
+    if (first.any((h) => _doneDateHeader.hasMatch(h) || _progressHeader.hasMatch(h))) return rows;
+
+    final headers = first.map((h) => _normalizeHeader(h)).toList();
+    if (!headers.contains('subject') && !headers.contains('topic')) return rows;
     for (int i = 1; i < parsedRows.length; i++) {
       final values = parsedRows[i];
       if (values.every((v) => v.trim().isEmpty)) continue;
@@ -285,9 +311,9 @@ class GoogleSheetRoutineService {
       final rowMap = <String, String>{};
       for (int h = 0; h < headers.length; h++) {
         final val = h < values.length ? values[h].trim() : '';
-        rowMap[headers[h]] = val;
+        if (headers[h].isNotEmpty) rowMap[headers[h]] = val;
       }
-      rows.add(rowMap);
+      if (hasTaskContent(rowMap)) rows.add(rowMap);
     }
     return rows;
   }
@@ -320,14 +346,14 @@ class GoogleSheetRoutineService {
 
   /// Normalize header names to standard keys
   static String _normalizeHeader(String raw) {
-    final lower = raw.trim().toLowerCase();
+    final lower = _header(raw);
     if (lower.contains('date') || lower.contains('তারিখ') || lower.contains('day') || lower.contains('বার')) {
       return 'date';
     }
-    if (lower.contains('subject') || lower.contains('বিষয়') || lower.contains('course')) {
+    if (lower.contains('subject') || lower.contains('বিষয়') || lower.contains('course')) {
       return 'subject';
     }
-    if (lower.contains('topic') || lower.contains('অধ্যায়') || lower.contains('chapter') || lower.contains('title') || lower.contains('টাস্ক')) {
+    if (lower.contains('topic') || lower.contains('অধ্যায়') || lower.contains('chapter') || lower.contains('title') || lower.contains('টাস্ক')) {
       return 'topic';
     }
     if (lower.contains('start') || lower.contains('শুরু') || lower.contains('from')) {
@@ -336,7 +362,7 @@ class GoogleSheetRoutineService {
     if (lower.contains('end') || lower.contains('শেষ') || lower.contains('to')) {
       return 'end_time';
     }
-    if (lower.contains('duration') || lower.contains('সময়') || lower.contains('মিনিট') || lower.contains('min')) {
+    if (lower.contains('duration') || lower.contains('সময়') || lower.contains('মিনিট') || lower.contains('min')) {
       return 'duration';
     }
     if (lower.contains('category') || lower.contains('ক্যাটাগরি') || lower.contains('type')) {
@@ -366,6 +392,7 @@ class GoogleSheetRoutineService {
     final Map<String, List<Task>> tasksByDate = {};
 
     for (final row in rows) {
+      if (!hasTaskContent(row)) continue;
       final subject = row['subject'] ?? 'General';
       final topic = row['topic'] ?? row['title'] ?? 'Study Session';
 

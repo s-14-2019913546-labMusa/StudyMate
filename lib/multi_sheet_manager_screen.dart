@@ -947,8 +947,14 @@ class _SheetFolderDetailScreenState
         final decoded = jsonDecode(cachedJson) as List<dynamic>;
         final rows = decoded
             .map((e) => Map<String, String>.from(e as Map))
+            .where(GoogleSheetRoutineService.hasTaskContent)
             .toList();
-        if (rows.isNotEmpty && mounted) {
+        if (rows.isEmpty) {
+          // আগের ভার্সনে জমা হওয়া খালি সারি
+          await prefs.remove('sheet_cache_${widget.folder.id}');
+          return;
+        }
+        if (mounted) {
           setState(() {
             _preview = rows;
             _msg = 'ক্যাশ থেকে ${rows.length}টি টাস্ক লোড করা হয়েছে';
@@ -986,7 +992,11 @@ class _SheetFolderDetailScreenState
 
       final csv = await GoogleSheetRoutineService.fetchCsvContent(url);
       final rows = GoogleSheetRoutineService.parseCsvToRows(csv);
-      if (rows.isEmpty) throw Exception('No valid routine data found.');
+      if (rows.isEmpty) {
+        throw Exception(trx(
+            'This sheet has no day-by-day routine (it looks like a syllabus or summary). Tap "View sheet" to see it, or paste the link of the tab that has dates.',
+            'এই শিটে তারিখ ধরে সাজানো রুটিন নেই (সিলেবাস বা সারাংশ মনে হচ্ছে)। শিট দেখতে "View sheet" চাপুন, অথবা যে পাতায় তারিখসহ রুটিন আছে তার লিংক দিন।'));
+      }
 
       // Cache rows locally for offline instant loading
       try {

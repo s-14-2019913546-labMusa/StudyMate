@@ -32,9 +32,14 @@ class StudyHabitsService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt('daily_goal_minutes', minutes);
     try {
-      await _userRef?.set({'dailyGoalMinutes': minutes}, SetOptions(merge: true));
+      // dailyStudyGoalHours: বন্ধুদের প্রোফাইল পেজ আর পুরোনো ভার্সনের জন্য
+      await _userRef?.set({'dailyGoalMinutes': minutes, 'dailyStudyGoalHours': minutes / 60}, SetOptions(merge: true));
     } catch (_) {}
   }
+
+  /// মিনিট → ঘণ্টা লেখা: 240 → "4", 210 → "3.5"
+  static String goalHoursText(int minutes) =>
+      (minutes / 60).toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
 
   /// একটা টাস্কে কত সেকেন্ড পড়া হয়েছে (টাইমার না চালিয়ে শেষ করলে পুরো সময় ধরা হয়)
   static int taskSeconds(Map<String, dynamic> t) {

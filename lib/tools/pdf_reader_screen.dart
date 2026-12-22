@@ -375,6 +375,7 @@ class _InAppPdfViewerScreenState extends State<InAppPdfViewerScreen> {
       backgroundColor: _isDarkMode ? Colors.black : Colors.grey.shade100,
       appBar: AppBar(
         backgroundColor: _isDarkMode ? Colors.grey.shade900 : null,
+        systemOverlayStyle: _isDarkMode ? ThemeManager.statusBarFor(Brightness.dark) : null,
         elevation: 0,
         title: Text(
           widget.fileName,

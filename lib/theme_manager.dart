@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -175,6 +176,13 @@ class ThemeManager extends ChangeNotifier {
 
   /// Get the current ThemeData based on active settings
   ThemeData get currentThemeData => getThemeData(_currentTheme);
+
+  /// ওপরের ঘড়ি-ব্যাটারির আইকনের রং: [background] হালকা হলে গাঢ় আইকন, গাঢ় হলে সাদা।
+  static SystemUiOverlayStyle statusBarFor(Brightness background) => SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: background == Brightness.light ? Brightness.dark : Brightness.light,
+        statusBarBrightness: background, // iOS
+      );
 
   /// Theme data builder
   ThemeData getThemeData(AppThemeType type) {
@@ -558,6 +566,7 @@ class ThemeManager extends ChangeNotifier {
         bodyColor: brightness == Brightness.light ? const Color(0xFF334155) : const Color(0xFFCBD5E1),
         displayColor: colorScheme.onSurface,
       ),
+      appBarTheme: AppBarTheme(systemOverlayStyle: statusBarFor(brightness)),
       cardTheme: cardTheme,
       inputDecorationTheme: inputDecorationTheme,
       elevatedButtonTheme: elevatedButtonTheme,

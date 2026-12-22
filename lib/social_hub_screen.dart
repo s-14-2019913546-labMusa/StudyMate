@@ -12,6 +12,7 @@ import 'language_manager.dart';
 import 'conversations_screen.dart';
 import 'user_profile_cache.dart';
 import 'widgets/avatar_image.dart';
+import 'study_habits_service.dart';
 
 // ==========================================
 // Social Hub Screen
@@ -1634,7 +1635,8 @@ class _FriendDetailsScreenState extends State<FriendDetailsScreen> {
     final String institution = _userData['institution'] ?? "No Institution Set";
     final String academicYear = _userData['academicYear'] ?? "";
     final String major = _userData['major'] ?? "";
-    final double dailyGoal = ((_userData['dailyStudyGoalHours'] ?? 2.0) as num).toDouble();
+    final int dailyGoalMinutes = (_userData['dailyGoalMinutes'] as num?)?.toInt() ??
+        (((_userData['dailyStudyGoalHours'] ?? 4) as num) * 60).round();
     final int totalTasksDone = (_userData['totalTasksDone'] ?? 0) as int;
     final int streak = (_userData['streak'] ?? 0) as int;
     final int totalXP = (_userData['totalXP'] ?? 0) as int;
@@ -1711,7 +1713,7 @@ class _FriendDetailsScreenState extends State<FriendDetailsScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
                 _buildStatCard(context, totalTasksDone.toString(), 'Tasks Done', Icons.check_circle_rounded, Colors.green),
-                _buildStatCard(context, '${dailyGoal.toInt()}h', 'Goal/Day', Icons.access_time_filled_rounded, Colors.blue),
+                _buildStatCard(context, '${StudyHabitsService.goalHoursText(dailyGoalMinutes)}h', 'Goal/Day', Icons.access_time_filled_rounded, Colors.blue),
                 _buildStatCard(context, streak.toString(), 'Day Streak', Icons.local_fire_department_rounded, Colors.orange),
               ],
             ),

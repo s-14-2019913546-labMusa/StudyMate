@@ -7,6 +7,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'language_manager.dart';
 import 'widgets/avatar_image.dart';
+import 'study_habits_service.dart';
+import 'theme_manager.dart';
 
 class EditProfileScreen extends StatefulWidget {
   const EditProfileScreen({super.key});
@@ -66,6 +68,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     setState(() => _isLoading = true);
 
     _nameController.text = _currentUser.displayName ?? "";
+    _goalController.text = StudyHabitsService.goalHoursText(await StudyHabitsService.getDailyGoal());
 
     try {
       final doc = await FirebaseFirestore.instance.collection('users').doc(_currentUser.uid).get();
@@ -76,7 +79,6 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             _bioController.text = data['bio'] as String? ?? "";
             _institutionController.text = data['institution'] as String? ?? "";
             _majorController.text = data['major'] as String? ?? "";
-            _goalController.text = (data['dailyStudyGoalHours'] ?? 2).toString();
             if (data['photoUrl'] != null) {
               _photoUrl = data['photoUrl'] as String;
             }
@@ -216,16 +218,16 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       }
 
       // 2. Update Firestore document
-      final double dailyGoal = double.tryParse(_goalController.text) ?? 2.0;
+      final goalHours = double.tryParse(_goalController.text);
       await FirebaseFirestore.instance.collection('users').doc(_currentUser.uid).set({
         'name': _nameController.text.trim(),
         'bio': _bioController.text.trim(),
         'institution': _institutionController.text.trim(),
         'major': _majorController.text.trim(),
         'academicYear': _academicYear,
-        'dailyStudyGoalHours': dailyGoal,
         'photoUrl': _photoUrl,
       }, SetOptions(merge: true));
+      if (goalHours != null) await StudyHabitsService.setDailyGoal((goalHours * 60).round());
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -263,6 +265,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         title: Text('Edit Profile'.tr(), style: const TextStyle(fontWeight: FontWeight.bold)),
         backgroundColor: Colors.transparent,
         elevation: 0,
+        systemOverlayStyle: ThemeManager.statusBarFor(Brightness.dark),
         flexibleSpace: Container(
           decoration: const BoxDecoration(
             gradient: LinearGradient(

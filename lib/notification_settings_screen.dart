@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'language_manager.dart';
 import 'widgets/sound_picker_widget.dart';
+import 'theme_manager.dart';
 
 class NotificationSettingsScreen extends StatefulWidget {
   const NotificationSettingsScreen({super.key});
@@ -234,6 +235,7 @@ class _NotificationSettingsScreenState
         ),
         backgroundColor: Colors.transparent,
         elevation: 0,
+        systemOverlayStyle: ThemeManager.statusBarFor(Brightness.dark),
         flexibleSpace: Container(
           decoration: BoxDecoration(
             gradient: LinearGradient(
